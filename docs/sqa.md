@@ -77,6 +77,7 @@ ODS_EVIDENCE_DIR=evidence uv run pytest -ra --junitxml=evidence/junit.xml --cov
 | R13 | (Python only) Bad time data or settings stop with a clear message instead of a silent or cryptic result: NaN or infinite samples, channel names that do not match the data columns, a missing or non-positive sample rate, a constant control channel, a non-positive resolution, a missing test folder | `python/tests/test_input_validation.py` |
 | R14 | The command line (`ods synth`, `ods run`, `python -m ods`) works end to end and reports bad input as a one-line error with exit code 1, not a traceback | `python/tests/test_cli.py` |
 | R15 | The demo viewers in `docs/demo/` carry the current viewer script and a matching Content-Security-Policy, so they cannot lag behind the tool | `python/tests/test_demo_viewers.py` (rebuild with `testdata/generate/make_demo_viewers.py`) |
+| R16 | Field data: one `role=reference` channel instead of a control gives H1 against that sensor, keeps it in the shape, offers the Absolute view only (no relative / elastic arrays, columns or viewer modes), picks peaks from the response ASDs, and its shapes match the shaker-test ODS of the same motion; zero, two, or mixed control/reference rows and an `excitation_axis` without a control are rejected; Python and MATLAB agree on it | `python/tests/test_reference_role.py`, shared case `parity-box-field` (`test_shared_case`, `testSharedCases`), `testReferenceRole` (MATLAB) |
 
 When behaviour is added or changed, update this table in the same pull request.
 

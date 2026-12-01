@@ -6,15 +6,18 @@ function test = loadTest(testDir)
 %     time.mat      data (N x nch), channels (cellstr), fs     -- or --
 %     time.csv      header = channel names; optional first column "time" (s)
 %     geometry.csv  node,x,y,z[,base]
-%     channels.csv  channel,node,direction,role   (exactly one role=control)
+%     channels.csv  channel,node,direction,role   (one role=control for a shaker test,
+%                                                  or one role=reference for field data)
 %     lines.csv     node_a,node_b                 (optional)
 %
 %   (time.npz is Python-only; convert with `ods synth --format mat` or save a .mat.)
 %
 %   Returned struct fields:
 %     fs, units, excitation (1x3), data (N x nch), channelNames (1 x nch cellstr),
-%     channelNodes (nch x 1), channelDirs (nch x 3), control (column index),
-%     responses (indices of all other channels), nodeIds, nodeXyz, nodeIsBase, lines (L x 2)
+%     channelNodes (nch x 1), channelDirs (nch x 3), control (column index, [] for field
+%     data), reference (H1 column: the control, or the role=reference channel), responses
+%     (shape channels: all but the control), nodeIds, nodeXyz, nodeIsBase, lines (L x 2).
+%     excitation is 1x0 for field data (no table).
 
     meta = struct();
     metaPath = fullfile(testDir, 'test.json');
@@ -88,8 +91,18 @@ function test = loadTest(testDir)
         test.channelDirs(c, :) = ods.parseDirection(chDirs{loc(c)});
     end
     controls = find(strcmp(chRoles(loc), 'control'));
-    if numel(controls) ~= 1
-        error('ods:loadTest', 'Need exactly one channel with role=control, found %d', numel(controls));
+    references = find(strcmp(chRoles(loc), 'reference'));
+    if ~isempty(controls) && ~isempty(references)
+        error('ods:loadTest', ['channels.csv has both role=control and role=reference: use control for a ' ...
+            'shaker test (the table accelerometer) or reference for field data, not both']);
+    end
+    if numel(controls) > 1 || numel(references) > 1 || (isempty(controls) && isempty(references))
+        error('ods:loadTest', ['Need exactly one channel with role=control (shaker test) or ' ...
+            'role=reference (field data), found %d control and %d reference'], numel(controls), numel(references));
+    end
+
+    if nch < 2
+        error('ods:loadTest', 'Need at least one channel besides the control or reference: there is nothing to compare with it');
     end
 
     % --- lines
@@ -101,7 +114,16 @@ function test = loadTest(testDir)
     end
 
     % --- excitation axis
-    if isfield(meta, 'excitation_axis') && ~(isnumeric(meta.excitation_axis) && isempty(meta.excitation_axis))   % JSON null = not set; '' is an error, as in Python. (jsondecode gives [] for both null and an empty array, so [] is also 'not set' here, unlike Python.)
+    axisSet = isfield(meta, 'excitation_axis') && ~(isnumeric(meta.excitation_axis) && isempty(meta.excitation_axis));   % JSON null = not set; '' is an error, as in Python. (jsondecode gives [] for both null and an empty array, so [] is also 'not set' here, unlike Python.)
+    if isempty(controls)
+        % Field data: there is no table, so no input axis. Ignoring a value copied from a shaker
+        % template would hide a channels.csv that was meant to mark a control.
+        if axisSet
+            error('ods:loadTest', ['excitation_axis applies only to a shaker test with a role=control channel; ' ...
+                'remove it (or set it to null) for field data with role=reference']);
+        end
+        test.excitation = zeros(1, 0);
+    elseif axisSet
         raw = meta.excitation_axis;
         axisName = '';
         if ischar(raw) && (isrow(raw) || isempty(raw))   % numbers, arrays, objects are errors
@@ -126,7 +148,10 @@ function test = loadTest(testDir)
     if isfield(meta, 'units'), test.units = meta.units; end
     test.data = data;
     test.channelNames = names(:)';
+    % control is [] for field data; reference is the column H1 is taken against (= control on a
+    % shaker). A reference sits on the structure, so it stays in responses (the shape channels).
     test.control = controls;
+    if isempty(controls), test.reference = references; else, test.reference = controls; end
     test.responses = setdiff(1:nch, controls);
     test.nodeIds = nodeIds(:);
     test.nodeXyz = nodeXyz;

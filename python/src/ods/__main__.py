@@ -37,8 +37,18 @@ def _compare_truth(res, truth_path: Path) -> None:
     t = res.test
     node_index = {int(n): i for i, n in enumerate(tr["node_ids"])}
     resp = t.responses
+    if not t.has_control:  # field data: skip channels on nodes the model does not have (e.g. a fixture)
+        resp = np.array([c for c in resp if int(t.channel_nodes[c]) in node_index], dtype=int)
     rows = [3 * node_index[t.channel_nodes[c]] + int(np.argmax(np.abs(t.channel_dirs[c]))) for c in resp]
     signs = np.array([np.sign(t.channel_dirs[c][np.argmax(np.abs(t.channel_dirs[c]))]) for c in resp])
+    if not t.has_control:
+        print("\nPeak vs. nearest true mode, MAC of the absolute ODS on measured DOFs (no control: absolute view only):")
+        print(f"  {'ODS f':>8}  {'true fn':>8}  {'Δf':>6}  {'MAC abs':>7}  {'MPC abs':>7}  {'γ² wtd':>6}")
+        for p in res.peaks:
+            j = int(np.argmin(np.abs(tr["fn"] - p.f)))
+            m_abs = mac(res.spectra.T[p.index, resp], tr["phi"][rows, j] * signs)
+            print(f"  {p.f:8.2f}  {tr['fn'][j]:8.2f}  {p.f - tr['fn'][j]:+6.2f}  {m_abs:7.3f}  {p.mpc:7.3f}  {p.coh:6.3f}")
+        return
     print("\nPeak vs. nearest true mode, MAC on measured DOFs for each view of the ODS:")
     print("  (abs = absolute T, rel = relative to table, el = rigid-body removed from ODS and mode)")
     print(f"  {'ODS f':>8}  {'true fn':>8}  {'Δf':>6}  {'MAC abs':>7}  {'MAC rel':>7}  {'MAC el':>6}  {'MPC abs':>7}  {'γ² wtd':>6}")

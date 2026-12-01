@@ -10,12 +10,13 @@
 ![Python tested on Linux and Windows](https://img.shields.io/badge/Python%20tested%20on-Linux%20%C2%B7%20Windows-lightgrey)
 [![Cite](https://img.shields.io/badge/cite-CITATION.cff-informational)](CITATION.cff)
 
-**Operating deflection shapes (ODS) from shaker random-vibration tests.** Point it at your acceleration time histories, sensor geometry and control channel, and see how the unit actually moved at each resonance.
+**Operating deflection shapes (ODS) from shaker random-vibration tests, and from field data.** Point it at your acceleration time histories, sensor geometry and control channel (or, for field data, a reference channel), and see how the unit actually moved at each resonance.
 
 ![ODS viewer: top-panel mode of a box on isolators](docs/images/viewer-shape.jpg)
 
 What it does:
 - **Transmissibility-based ODS.** It uses the H1 estimate against the control accelerometer, so the shaped test profile drops out and every channel gets magnitude *and* phase, plus coherence to tell you how far to trust it.
+- **Field data too.** Without a shaker, mark one sensor `role=reference` instead of a control. Shapes are then referenced to that sensor and only the Absolute view is available, since the relative and elastic views need the table motion.
 - **Three views of the motion:**
   - **Absolute**: what the accelerometers measured.
   - **Relative to table**: for isolator and rigid-body modes.
@@ -62,7 +63,7 @@ my_test_z/
   test.json      {"fs": 5120, "units": "g", "excitation_axis": "Z", "time_file": "time.csv"}
   time.csv       time,CTRL,A1Z,A2Z,...
   geometry.csv   node,x,y,z,base
-  channels.csv   channel,node,direction,role      (exactly one role=control)
+  channels.csv   channel,node,direction,role      (one role=control; field data: one role=reference)
   lines.csv      node_a,node_b                    (optional wireframe)
 ```
 

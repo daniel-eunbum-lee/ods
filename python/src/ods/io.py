@@ -1,4 +1,4 @@
-"""Load a shaker test: time histories + geometry.
+"""Load a shaker test or a field test: time histories + geometry.
 
 Expected directory layout (the synthetic generator writes the same thing)::
 
@@ -8,7 +8,9 @@ Expected directory layout (the synthetic generator writes the same thing)::
     time.csv       header = channel names; optional first column "time" (s)
     geometry.csv   node,x,y,z[,base]                    (base=1: shaker table / fixture point)
     channels.csv   channel,node,direction,role          (direction "+X"/"-Z" or "dx dy dz";
-                                                         role "control" or "response")
+                                                         role "control", "reference" or "response":
+                                                         one control (shaker table accelerometer) or
+                                                         one reference (field data), not both)
     lines.csv      node_a,node_b                        (optional, display wireframe)
 
 All channels must come from one synchronised recording (one test axis).
@@ -46,21 +48,48 @@ MAX_TIME_DATA_BYTES = 8 * 2**30
 class TestData:
     fs: float
     units: str
-    excitation_axis: np.ndarray  # (3,) unit vector
+    excitation_axis: np.ndarray | None  # (3,) unit vector; None without a control (field data)
     data: np.ndarray  # (N, nch)
     channel_names: list[str]
     channel_nodes: np.ndarray  # (nch,) node id per channel
     channel_dirs: np.ndarray  # (nch, 3) unit vectors, global axes
-    control: int  # column index of the control accelerometer
+    control: int | None  # column of the control (table) accelerometer; None for field data
     node_ids: np.ndarray  # (nn,)
     node_xyz: np.ndarray  # (nn, 3)
     node_is_base: np.ndarray  # (nn,) bool
     lines: list[tuple[int, int]] = field(default_factory=list)
+    # Column every channel is referenced to (H1 and coherence). With a control this is the
+    # control; field data names a response channel with role=reference instead.
+    reference: int | None = None
+
+    def __post_init__(self) -> None:
+        # reference defaults to the control. dataclasses.replace(t, control=k) keeps the old
+        # reference, so pass reference=k as well when moving the control.
+        if self.reference is None:
+            if self.control is None:
+                raise ValueError("TestData needs a control or a reference channel")
+            self.reference = self.control
+        elif self.control is not None and self.reference != self.control:
+            raise ValueError("With a control channel the reference must be the control")
+
+    @property
+    def has_control(self) -> bool:
+        """True for a shaker test (table input measured): relative and elastic views exist."""
+        return self.control is not None
 
     @property
     def responses(self) -> np.ndarray:
-        """Column indices of response channels (everything except the control)."""
-        return np.array([i for i in range(len(self.channel_names)) if i != self.control])
+        """Column indices of the channels that make up the shape.
+
+        With a control that is every channel except the control (it measures the table, not
+        the unit). A reference is a sensor on the structure, so it is part of the shape.
+        """
+        return np.array([i for i in range(len(self.channel_names)) if i != self.control], dtype=int)
+
+    @property
+    def others(self) -> np.ndarray:
+        """Channels other than the reference: the ones whose coherence says anything."""
+        return np.array([i for i in range(len(self.channel_names)) if i != self.reference], dtype=int)
 
 
 def parse_direction(text: str) -> np.ndarray:
@@ -267,15 +296,39 @@ def load_test(test_dir: str | Path) -> TestData:
 
     channel_nodes = np.array([int(chan_rows[n]["node"]) for n in names])
     channel_dirs = np.array([parse_direction(chan_rows[n]["direction"]) for n in names])
-    controls = [i for i, n in enumerate(names) if chan_rows[n].get("role", "response").lower() == "control"]
-    if len(controls) != 1:
-        raise ValueError(f"Need exactly one channel with role=control, found {len(controls)}")
+    roles = [chan_rows[n].get("role", "response").lower() for n in names]
+    controls = [i for i, r in enumerate(roles) if r == "control"]
+    references = [i for i, r in enumerate(roles) if r == "reference"]
+    if controls and references:
+        raise ValueError(
+            "channels.csv has both role=control and role=reference: use control for a shaker test "
+            "(the table accelerometer) or reference for field data, not both"
+        )
+    if len(controls) > 1 or len(references) > 1 or not (controls or references):
+        raise ValueError(
+            f"Need exactly one channel with role=control (shaker test) or role=reference (field data), "
+            f"found {len(controls)} control and {len(references)} reference"
+        )
+    control = controls[0] if controls else None
+    if len(names) < 2:
+        raise ValueError("Need at least one channel besides the control or reference: there is nothing to compare with it")
+    reference = control if control is not None else references[0]
 
     lines: list[tuple[int, int]] = []
     if (test_dir / "lines.csv").exists():
         lines = [(int(r["node_a"]), int(r["node_b"])) for r in _read_csv(_in_folder(test_dir, "lines.csv"))]
 
-    if meta.get("excitation_axis") is not None:  # JSON null means "not set"
+    excitation: np.ndarray | None
+    if control is None:
+        # Field data: there is no table, so no input axis. Ignoring a value copied from a shaker
+        # template would hide a channels.csv that was meant to mark a control.
+        if meta.get("excitation_axis") is not None:
+            raise ValueError(
+                "excitation_axis applies only to a shaker test with a role=control channel; "
+                "remove it (or set it to null) for field data with role=reference"
+            )
+        excitation = None
+    elif meta.get("excitation_axis") is not None:  # JSON null means "not set"
         raw = meta["excitation_axis"]
         axis_name = raw.strip().upper() if isinstance(raw, str) else ""
         if not re.fullmatch(r"[+-]?[XYZ]", axis_name):
@@ -283,7 +336,7 @@ def load_test(test_dir: str | Path) -> TestData:
             raise ValueError(f"excitation_axis must be X, Y or Z (optionally signed), got {meta['excitation_axis']!r}")
         excitation = parse_direction(axis_name)
     else:
-        excitation = channel_dirs[controls[0]]
+        excitation = channel_dirs[control]
 
     return TestData(
         fs=fs,
@@ -293,9 +346,10 @@ def load_test(test_dir: str | Path) -> TestData:
         channel_names=names,
         channel_nodes=channel_nodes,
         channel_dirs=channel_dirs,
-        control=controls[0],
+        control=control,
         node_ids=node_ids,
         node_xyz=node_xyz,
         node_is_base=node_is_base,
         lines=lines,
+        reference=reference,
     )

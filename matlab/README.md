@@ -99,8 +99,8 @@ The coverage figures come from MATLAB's own code-coverage plugin, run over the p
 addpath('matlab/tests'); run_tests
 ```
 
-Or, in MATLAB (R2022b+), from the `matlab` folder: `buildtool test`. GNU Octave has no `buildtool`. This runs 19 tests:
-- analytic SDOF H1, units, MPC/MAC, rigid-body removal, node projection, direction parsing, plateau and band-edge peaks, CSV quoting, tilted controls (g = ±0.8), invalid excitation_axis;
+Or, in MATLAB (R2022b+), from the `matlab` folder: `buildtool test`. GNU Octave has no `buildtool`. This runs 20 tests:
+- analytic SDOF H1, units, MPC/MAC, rigid-body removal, node projection, direction parsing, plateau and band-edge peaks, CSV quoting, tilted controls (g = ±0.8), invalid excitation_axis, field data with a `role=reference` channel;
 - untrusted input (time_file outside the folder, non-numeric .mat contents, non-finite geometry) and safe output (formula-like and comma names in CSVs, markup in the viewer data);
 - the synthetic model;
 - **the shared cases** in `testdata/cases/` (the same JSON files the Python suite runs: T, coherence, ASDs, elastic view and peaks must match the golden file within each check's stated tolerance);

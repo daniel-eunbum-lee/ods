@@ -13,7 +13,7 @@ function varargout = run_tests(mode)
     tests = {@testSdofH1, @testSpectraErrors, @testRelativeTransmissibility, @testDisplacementUnits, ...
         @testMpcMac, @testRigidBodyProjector, @testNodeProjectors, @testParseDirection, ...
         @testFindPeaksPlateau, @testFindPeaksBandEdge, @testSplitCsvLine, @testSkewedControl, ...
-        @testExcitationAxis, @testUntrustedInput, @testSafeOutput, ...
+        @testExcitationAxis, @testReferenceRole, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testSharedCases, @testEndToEndSynthetic};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
@@ -269,6 +269,125 @@ function testExcitationAxis()
     end
 end
 
+function testReferenceRole()
+    % Field data: one role=reference channel instead of a control (Python: tests/test_reference_role.py).
+    % Loading rules, Absolute view only, and the outputs that leave out relative / elastic.
+    here = fileparts(mfilename('fullpath'));
+    src = fullfile(here, '..', '..', 'testdata', 'data', 'parity-field');
+    test = ods.loadTest(src);
+    check(isempty(test.control) && strcmp(test.channelNames{test.reference}, 'N5Z'), 'reference N5Z, no control');
+    check(isempty(test.excitation), 'no excitation axis without a control');
+    check(numel(test.responses) == numel(test.channelNames), 'the reference is part of the shape');
+
+    res = ods.runPipeline(test, struct('df', 4, 'band', [20 450]));
+    check(isempty(res.Trel) && isempty(res.Tel) && isempty(res.dispEl) && isempty(res.rigidR), 'no rel / el view');
+    checkClose(res.sp.T(2:end, test.reference), ones(numel(res.sp.f) - 1, 1), 0, 1e-12, 'T of the reference');
+    U = ods.nodeShapes(res, res.peaks(1).index, 'abs');
+    check(all(isfinite(U(:))), 'abs node shapes');
+    threw = false;
+    try
+        ods.nodeShapes(res, res.peaks(1).index, 'rel');
+    catch err
+        threw = strcmp(err.identifier, 'ods:nodeShapes');
+    end
+    check(threw, 'the rel view needs a control');
+
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    files = ods.exportResults(res, fullfile(d, 'out'));
+    check(numel(files) == 5, 'export file count');
+    r = load(fullfile(d, 'out', 'ods_results.mat'));
+    check(~isfield(r, 'T_rel') && ~isfield(r, 'rigid_R') && strcmp(r.reference_role, 'reference'), ...
+        'field export leaves out relative / elastic');
+    txt = ods.readText(fullfile(d, 'out', 'ods_peaks.csv'));
+    lines = regexp(txt, '\n', 'split');
+    check(~isempty(strfind(lines{1}, 'disp_mm_per_g_ref,disp_phase_deg,coherence')) && ...
+        isempty(strfind(lines{1}, 'elastic')), 'field peak table header: %s', lines{1}); %#ok<STREMP>
+    check(numel(regexp(lines{2}, ',', 'split')) == numel(regexp(lines{1}, ',', 'split')), 'peak row width');
+    html = ods.readText(ods.buildViewer(res, fullfile(d, 'out', 'v.html'), 'field'));
+    check(~isempty(strfind(html, '"control":-1,"reference":')) && ~isempty(strfind(html, '"asd":[')), ...
+        'viewer data marks field data'); %#ok<STREMP>
+    tbl = ods.compareTruth(res, writeTruthLike(d, res));
+
+    % A node with a single sensor (node 5: N5Z only) must still give valid viewer JSON ("[x]", not "[x,]")
+    one = res;
+    keepCh = ~(one.test.channelNodes == 5) | strcmp(one.test.channelNames(:), 'N5Z');
+    html1 = ods.readText(ods.buildViewer(ods.runPipeline(dropChannels(one.test, find(~keepCh)), ...
+        struct('df', 4, 'band', [20 450])), fullfile(d, 'out', 'v1.html'), 'one'));
+    check(isempty(regexp(html1, ',\]', 'once')), 'viewer JSON has no "[x,]"');
+    % Field data has no table: a reference on a base node (CTRL, node 100) moves with its sensor
+    copyFolderFiles(fullfile(here, '..', '..', 'testdata', 'data', 'parity'), fullfile(d, 'b'));
+    b = fullfile(d, 'b');
+    writeText(fullfile(b, 'channels.csv'), strrep(ods.readText(fullfile(b, 'channels.csv')), ...
+        'CTRL,100,+Z,control', 'CTRL,100,+Z,reference'));
+    writeJson(b, 'null');
+    rb = ods.runPipeline(ods.loadTest(b), struct('df', 4, 'band', [20 450]));
+    [Ub, idsB, measB] = ods.nodeShapes(rb, rb.peaks(1).index, 'abs');
+    i100 = find(idsB == 100);
+    check(measB(i100) && abs(Ub(i100, 3)) > 0, 'base-node reference is drawn from its sensor');
+    bare = rmfield(test, 'reference');
+    threw = false;
+    try
+        ods.runPipeline(bare, struct('df', 4));
+    catch err
+        threw = strcmp(err.identifier, 'ods:runPipeline');
+    end
+    check(threw, 'a field struct without a reference gives a clear error');
+    check(all(isnan(tbl(:, 4))) && all(isfinite(tbl(:, 3))), 'compareTruth: abs MAC only');
+
+    % Loading rules on edited copies of channels.csv / test.json
+    copyFolderFiles(src, fullfile(d, 't'));
+    t = fullfile(d, 't');
+    chText = ods.readText(fullfile(src, 'channels.csv'));
+    writeText(fullfile(t, 'channels.csv'), strrep(chText, 'N5Z,5,+Z,reference', 'N5Z,5,+Z,response'));
+    checkLoadFails(t, 'no control or reference', 'found 0 control and 0 reference');
+    writeText(fullfile(t, 'channels.csv'), strrep(chText, 'N1Z,1,+Z,response', 'N1Z,1,+Z,reference'));
+    checkLoadFails(t, 'two references', 'found 0 control and 2 reference');
+    writeText(fullfile(t, 'channels.csv'), strrep(chText, 'N1Z,1,+Z,response', 'N1Z,1,+Z,control'));
+    checkLoadFails(t, 'control and reference', 'both role=control and role=reference');
+    writeText(fullfile(t, 'channels.csv'), chText);
+    writeJson(t, '"Z"');
+    checkLoadFails(t, 'excitation_axis with a reference', 'excitation_axis applies only');
+    writeJson(t, 'null');
+    loaded = ods.loadTest(t);
+    check(isempty(loaded.control), 'excitation_axis null is fine for field data');
+end
+
+function t = dropChannels(t, cols)
+    % The test struct without the given channel columns (reference index kept consistent).
+    keep = setdiff(1:numel(t.channelNames), cols);
+    refName = t.channelNames{t.reference};
+    t.data = t.data(:, keep);
+    t.channelNames = t.channelNames(keep);
+    t.channelNodes = t.channelNodes(keep);
+    t.channelDirs = t.channelDirs(keep, :);
+    t.reference = find(strcmp(t.channelNames, refName));
+    t.responses = 1:numel(keep);
+end
+
+function p = writeTruthLike(d, res)
+    % A truth.mat whose "modes" are the ODS itself at each peak: enough to exercise compareTruth.
+    t = res.test;
+    nodeIds = t.nodeIds;
+    phi = zeros(3 * numel(nodeIds), numel(res.peaks));
+    for i = 1:numel(res.peaks)
+        for c = t.responses
+            [~, a] = max(abs(t.channelDirs(c, :)));
+            phi(3 * (find(nodeIds == t.channelNodes(c), 1) - 1) + a, i) = real(res.sp.T(res.peaks(i).index, c));
+        end
+    end
+    fn = [res.peaks.f]'; %#ok<NASGU>
+    node_ids = nodeIds; %#ok<NASGU>
+    p = fullfile(d, 'truth.mat');
+    save(p, 'fn', 'phi', 'node_ids', '-v7');
+end
+
+function writeText(p, txt)
+    fid = fopen(p, 'w');
+    fprintf(fid, '%s', txt);
+    fclose(fid);
+end
+
 function writeJson(d, axisJson)
     fid = fopen(fullfile(d, 'test.json'), 'w');
     fprintf(fid, '{"fs": 1024, "units": "g", "excitation_axis": %s, "time_file": "time.mat"}', axisJson);
@@ -405,6 +524,7 @@ function a = sharedActuals(res)
     a.Gxx = res.sp.Gxx;
     a.T_rel = res.Trel;
     a.T_el = res.Tel;
+    a.disp = res.disp;
     a.disp_el = res.dispEl;
     a.rigid_R = res.rigidR;
     a.nfft = res.sp.nfft;

@@ -44,7 +44,7 @@ returns a struct array.
 
 1. Put the input folder in `data/<name>/` and write the golden outputs (extend a script in `generate/`).
 2. Add `cases/<name>.json`. A runner needs a new quantity only if it is not already one of
-   the names both runners expose (`T`, `coh`, `Gbb`, `Gxx`, `T_rel`, `T_el`, `disp_el`, `rigid_R`,
+   the names both runners expose (`T`, `coh`, `Gbb`, `Gxx`, `T_rel`, `T_el`, `disp`, `disp_el`, `rigid_R`,
    `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`); add it to both.
 3. Run both suites. Do not loosen a tolerance to make a case pass without saying why in the PR.
 
@@ -55,4 +55,12 @@ implementations but cannot say which is wrong. Regenerate only after an intended
 
 ```
 cd python && uv run python ../testdata/generate/make_parity_fixture.py
+```
+
+`parity-box-field` (field data, `role=reference`) is derived from the `parity` data: the table
+channel is dropped and N5Z is the reference. Regenerate it after `parity`, or after an intended
+change to the reference mode:
+
+```
+cd python && uv run python ../testdata/generate/make_field_fixture.py
 ```

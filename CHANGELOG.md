@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Field data: mark one sensor `role=reference` in `channels.csv` instead of a `control`. Shapes are referenced to that sensor (mm per g at the reference), only the Absolute view is offered (Relative and Elastic are disabled in the viewer and left out of the exports), and peaks are picked from the summed response ASD. Shaker tests with `role=control` are unchanged. Python and MATLAB; new shared case `parity-box-field`.
+- `ods_results.npz` / `.mat` gain `reference_role` (`control` or `reference`) and `reference_channel`.
+- New loader errors: both a control and a reference, more than one reference, or `excitation_axis` set without a control.
+
 ## 0.1.0
 
 First tagged release. The MATLAB version does not yet have the Python input checks listed below, so this is 0.x rather than 1.0.

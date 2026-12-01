@@ -2,7 +2,8 @@ function tbl = compareTruth(res, truthPath)
 %COMPARETRUTH Match each ODS peak to the nearest true mode; print MAC per view.
 %   tbl = ods.compareTruth(res, 'data/synthetic/truth.mat')
 %   Columns of tbl: odsF, trueFn, macAbs, macRel, macEl, mpcAbs, cohWeighted.
-%   macEl removes rigid-body motion from both the ODS and the true mode.
+%   macEl removes rigid-body motion from both the ODS and the true mode. Field data (no
+%   control) has the absolute view only: macRel and macEl are NaN.
     % Load only the variables used: process() loads truth.mat from the test folder automatically,
     % and load() of a whole file would restore anything in it (an object runs its loadobj).
     vars = {'node_ids', 'nodeIds', 'fn', 'phi'};
@@ -30,6 +31,10 @@ function tbl = compareTruth(res, truthPath)
     if isfield(tr, 'node_ids'), ids = tr.node_ids(:); else, ids = tr.nodeIds(:); end
     t = res.test;
     resp = t.responses;
+    hasControl = ~isempty(t.control);
+    if ~hasControl   % a field reference may sit on a node the model does not have
+        resp = resp(ismember(t.channelNodes(resp), ids));
+    end
     rows = zeros(numel(resp), 1);
     signs = zeros(numel(resp), 1);
     for m = 1:numel(resp)
@@ -48,8 +53,12 @@ function tbl = compareTruth(res, truthPath)
         [~, j] = min(abs(fn - p.f));
         phi = tr.phi(rows, j) .* signs;
         k = p.index;
-        row = [p.f, fn(j), ods.mac(res.sp.T(k, resp), phi), ods.mac(res.disp(k, resp), phi), ...
-            ods.mac(res.dispEl(k, resp), res.rigidR * phi), p.mpc, p.coh];
+        if hasControl
+            row = [p.f, fn(j), ods.mac(res.sp.T(k, resp), phi), ods.mac(res.disp(k, resp), phi), ...
+                ods.mac(res.dispEl(k, resp), res.rigidR * phi), p.mpc, p.coh];
+        else   % field data: absolute view only; the rel / el columns are NaN
+            row = [p.f, fn(j), ods.mac(res.sp.T(k, resp), phi), NaN, NaN, p.mpc, p.coh];
+        end
         tbl(i, :) = row;
         fprintf('%9.2f %9.2f %+7.2f %8.3f %8.3f %7.3f %8.3f %7.3f\n', row(1), row(2), row(1) - row(2), row(3:end));
     end

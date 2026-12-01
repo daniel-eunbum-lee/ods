@@ -66,3 +66,21 @@ against Python numerically rather than by hand.
   for well-separated modes.
 - Small trial (short record) first, then full 60 s run.
 - Open the viewer in the browser pane and check it renders/animates.
+
+## Phase 6 — `role=reference` for field (operating) data (branch `feat/reference-role`)
+Shaker tests keep `role=control`: H1 against the table accelerometer, all three views. Field data
+has no table, so one response channel can be marked `role=reference` instead: it is the phase
+reference only, and only the Absolute view exists.
+1. Loader (Python `load_test`, MATLAB `loadTest`): exactly one of {one control, one reference};
+   none, both, or several of either is an error. `control` becomes optional (None / []), a new
+   `reference` is the H1 column (= control in shaker mode). In reference mode the reference is
+   a measured DOF, so it stays in `responses`; `excitation_axis` is an error (there is no table).
+2. Pipeline: control mode unchanged. Reference mode: H1 vs the reference (no gain rescale),
+   `disp` = absolute displacement per unit reference acceleration, no T_rel / T_el / rigid_R.
+3. Peaks in reference mode: summed ASD of the non-reference channels (ASD-weighted coherence
+   gate). A peak in a ratio to a response channel is not a resonance (an antiresonance of the
+   reference shows up as one), so the T-norm is not used there.
+4. Export: reference mode leaves out the relative / elastic arrays and columns. Viewer: Relative
+   and Elastic disabled, base nodes at rest, ASD spectrum, "reference" labels. New CSP hash.
+5. Tests (pytest + Octave), docs (data-format, method, how-to-use, sqa R16, CHANGELOG).
+6. Independent reviewer agent; fix findings; re-run both suites.

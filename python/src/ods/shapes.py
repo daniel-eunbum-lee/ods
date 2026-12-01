@@ -14,7 +14,7 @@ from . import G0
 class Peak:
     index: int  # frequency bin
     f: float  # Hz
-    indicator_db: float  # channel-norm of absolute transmissibility, dB
+    indicator_db: float  # channel-norm of absolute transmissibility, dB (field data: summed ASD, dB re 1 unit^2/Hz)
     coh: float  # |T|^2-weighted mean coherence over response channels at this bin
     mpc: float  # modal phase collinearity of the absolute shape, 1 = real (standing)
 
@@ -74,8 +74,14 @@ def find_peaks(
     prominence_db: float = 3.0,
     min_coh: float = 0.5,
     min_spacing_hz: float = 3.0,
+    power: np.ndarray | None = None,
 ) -> list[Peak]:
     """Pick ODS frequencies from the channel-norm of the *absolute* transmissibility.
+
+    ``power`` (nf, k), if given, replaces |T|^2 as the per-channel power, both for the
+    indicator and for the coherence weights; MPC still comes from ``T``. Field data passes
+    the response ASDs here, because its T is a ratio to another response channel, whose
+    peaks mark dips in the reference as much as resonances of the structure.
 
     The norm across channels is the single-reference analogue of a CMIF: a peak in it
     means some part of the unit is resonating. Absolute T is used deliberately: above
@@ -85,7 +91,7 @@ def find_peaks(
     The coherence gate is weighted by |T|^2, i.e. it asks "are the channels that carry
     this shape trustworthy?"; a plain mean is dragged down by quiet, noise-floor channels.
     """
-    power = np.abs(T) ** 2
+    power = np.abs(T) ** 2 if power is None else np.asarray(power, dtype=float)
     indicator = np.sqrt(power.sum(axis=1))
     ind_db = 20 * np.log10(np.maximum(indicator, 1e-12))
     in_band = (f >= band[0]) & (f <= band[1])

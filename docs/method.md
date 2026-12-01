@@ -1,7 +1,7 @@
 # Method
 
 This is what the tool computes, why, and how it was validated. Notation:
-- b(t): control (table) acceleration
+- b(t): control (table) acceleration (field data: r(t), the reference sensor, §6)
 - xᵢ(t): response channel i
 - dᵢ: sensor direction (unit vector)
 - e: excitation axis
@@ -13,7 +13,7 @@ References in brackets are listed in [references.md](references.md).
 
 An **operating deflection shape** is how the structure actually moved at one frequency in this test. It includes every mode that contributes there, any forced response, and fixture motion. A **mode shape** is a property of the structure alone, extracted by fitting [Richardson 1997]. This tool produces ODS. When a resonance is well separated, the ODS at its peak closely matches the mode shape (see [Validation](#validation)). When modes are close together, it shows their mix, and that is what the hardware actually did.
 
-On a shaker the input is measured, so this tool uses **transmissibility** to the control accelerometer. That removes the shaped test profile from the shapes. Output-only OMA [Brincker & Ventura 2015] isn't needed.
+On a shaker the input is measured, so this tool uses **transmissibility** to the control accelerometer. That removes the shaped test profile from the shapes. Output-only OMA [Brincker & Ventura 2015] isn't needed. Field data has no measured input; there the shapes are referenced to one response sensor instead (§6).
 
 ## 1. Spectra and H1 transmissibility
 
@@ -84,6 +84,33 @@ It's deliberately not mean-centred, because the line must pass through the origi
 ```
 MAC(a, b) = |aᴴb|² / ((aᴴa)(bᴴb))
 ```
+
+## 6. Field data: a reference channel instead of a control
+
+ODS doesn't need a measured input, only a phase reference: one channel that every other channel is compared with [Richardson 1997]. On a shaker the control is that reference, and it is also the input, which is what makes the Relative and Elastic views possible. Field (operating) data has no table, so one sensor on the structure is marked `role=reference`, and everything is taken against it:
+
+```
+Tᵢ(f)  = G_rxᵢ(f) / G_rr(f)                    (H1 against the reference r; no gain g)
+γ²ᵢ(f) = |G_rxᵢ|² / (G_rr · G_xᵢxᵢ)
+uᵢ(f)  = Tᵢ(f) · g₀ / (−ω²)                    [m per g] → reported in mm per g at the reference
+```
+
+What changes compared with a shaker test:
+
+| | Shaker test (`control`) | Field data (`reference`) |
+|---|---|---|
+| Reference | Table accelerometer, rescaled by g = d_ctrl·e | A response sensor, its own axis, no rescaling |
+| Views | Absolute, Relative, Elastic | Absolute only: the table motion d·e and the rigid-body reference are unknown |
+| Reference in the shape | No (it measures the table) | Yes: Tᵣ = 1, a real DOF of the structure |
+| Peak indicator | ‖T‖, \|T\|²-weighted coherence | Σ Gₓₓ over the non-reference channels, Gₓₓ-weighted coherence |
+| Scaling | per g of table input | per g at the reference sensor |
+| `excitation_axis` | optional | not allowed (there is none) |
+
+**Why peaks come from the ASDs.** With a measured input, T is the structure's transfer function and its peaks are resonances. With a response sensor as the reference, Tᵢ = Hᵢ/Hᵣ is a ratio of two responses. It peaks wherever the reference itself is quiet (a node line or an antiresonance of the reference sensor), not just at resonances. The sum of the response ASDs peaks where the structure responds strongly. That's the usual operating-ODS indicator, so the picker uses it, with the same prominence, spacing and band gates as §4. The reference is left out of the sum, the coherence weighting and the peak MPC, because its own coherence is 1 by definition.
+
+**What the ASD indicator sees.** The ASD includes whatever spectrum drives the structure. A sloped or peaky excitation can shift an ASD peak by a few bins from the resonance, or add a peak at a forcing frequency (for example an engine order) that is not a resonance at all. Check suspicious peaks against coherence and MPC. In the box test driven by its shaped shaker profile (Δf = 1.25 Hz), ASD peaks were typically 1–5 bins (a few Hz) from fₙ, with the exact offsets depending on the record and seed. An ASD peak a few bins off the resonance can also have a low MPC (0.2 near the 223 Hz mode). The shapes agree with the shaker-test ODS to MAC > 0.995 at the well-separated modes (`python/tests/test_reference_role.py`).
+
+**Choosing the reference.** Pick a sensor that moves in every mode you care about. If the reference sits near a node line of a mode, Gᵣᵣ is small there, coherence drops and the shape is noisy, even though the ASD peak is still found. If one sensor can't see all the modes, process the run with a second reference and compare. Multi-reference processing is not implemented.
 
 ## Validation
 
@@ -161,6 +188,7 @@ The pytest suite ([`python/tests/test_ods.py`](../python/tests/test_ods.py)) che
 
 - **Linear, stationary, steady-state response.** Rattles, gaps and amplitude-dependent isolators show up as low coherence.
 - **Single input along one axis per run.** Shapes from separate runs can't be combined unless they share a common reference.
+- **One reference.** Exactly one control (shaker) or one reference (field data) per run. Several controls, or multi-reference processing (several references at once), are not supported.
 - **ODS, not modes.** For modal parameters (fₙ, ζ, clean shapes for FE correlation), fit the transmissibilities with a modal-fit tool, e.g. MATLAB `modalfit` or a rational-fraction / pLSCF fit.
 - **Resolution.** For a lightly damped peak the half-power bandwidth is 2ζfₙ. Use ≥ 3 bins across it, or the peak will be under-resolved and its amplitude biased low. The Hann window alone reads the peak about 7 % low at 4 bins and about 2 % low at 8 bins, before random error (see the cantilever benchmark).
 - **Partly instrumented nodes** are drawn with zero motion in unmeasured directions. That's a display assumption, not a measurement.

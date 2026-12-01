@@ -1,7 +1,9 @@
-function peaks = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz)
+function peaks = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, power)
 %FINDPEAKS Pick ODS frequencies from the channel-norm of the absolute transmissibility.
-%   peaks = ods.findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz)
+%   peaks = ods.findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, power)
 %     T, coh : nf x k (response channels only)
+%     power  : optional nf x k per-channel power replacing |T|^2 in the indicator and the
+%              coherence weights (field data passes the response ASDs); MPC still uses T
 %   Returns a struct array with fields index (1-based bin), f, indicatorDb, coh, mpc.
 %
 %   Absolute T is used deliberately: above an isolation frequency the unit is nearly
@@ -17,9 +19,11 @@ function peaks = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz)
 
     if nargin < 5, prominenceDb = 3; end
     if nargin < 6, minCoh = 0.5; end
-    if nargin < 7, minSpacingHz = 3; end
+    if nargin < 7 || isempty(minSpacingHz), minSpacingHz = 3; end
 
-    power = abs(T) .^ 2;
+    if nargin < 8 || isempty(power)
+        power = abs(T) .^ 2;
+    end
     indDb = 20 * log10(max(sqrt(sum(power, 2)), 1e-12));
     inBand = f >= band(1) & f <= band(2);
     % Search the whole curve and keep in-band peaks afterwards (the inBand test below).

@@ -25,7 +25,8 @@ CASES = sorted((TESTDATA / "cases").glob("*.json"))
 def _actuals(res) -> dict[str, np.ndarray]:
     """The quantities a case may check, under the names used in the golden files.
 
-    Peak bins are 1-based in the golden files (MATLAB indexing).
+    Peak bins are 1-based in the golden files (MATLAB indexing). Field data (role=reference)
+    has no T_rel, T_el, disp_el or rigid_R (None here), so its cases do not check them.
     """
     sp = res.spectra
     return {
@@ -36,6 +37,7 @@ def _actuals(res) -> dict[str, np.ndarray]:
         "Gxx": sp.Gxx,
         "T_rel": res.T_rel,
         "T_el": res.T_el,
+        "disp": res.disp,
         "disp_el": res.disp_el,
         "rigid_R": res.rigid_R,
         "nfft": sp.nfft,
