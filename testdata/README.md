@@ -45,7 +45,7 @@ returns a struct array.
 1. Put the input folder in `data/<name>/` and write the golden outputs (extend a script in `generate/`).
 2. Add `cases/<name>.json`. A runner needs a new quantity only if it is not already one of
    the names both runners expose (`T`, `coh`, `Gbb`, `Gxx`, `T_rel`, `T_el`, `disp`, `disp_el`, `rigid_R`,
-   `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`); add it to both.
+   `Gctrl`, `ctrl_scale`, `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`); add it to both.
 3. Run both suites. Do not loosen a tolerance to make a case pass without saying why in the PR.
 
 ## Regenerating the parity golden file
@@ -63,4 +63,12 @@ change to the reference mode:
 
 ```
 cd python && uv run python ../testdata/generate/make_field_fixture.py
+```
+
+`parity-box-multi` (several controls, `max` scheme) is also derived from `parity`: CTRL3 (−CTRL plus
+noise, first column), CTRL (named the phase reference) and CTRL2 (CTRL behind a 180 Hz, Q 8 fixture
+resonance). Regenerate it after `parity`, or after an intended change to the multi-control method:
+
+```
+cd python && uv run python ../testdata/generate/make_multicontrol_fixture.py
 ```

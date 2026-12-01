@@ -112,6 +112,33 @@ What changes compared with a shaker test:
 
 **Choosing the reference.** Pick a sensor that moves in every mode you care about. If the reference sits near a node line of a mode, Gᵣᵣ is small there, coherence drops and the shape is noisy, even though the ASD peak is still found. If one sensor can't see all the modes, process the run with a second reference and compare. Multi-reference processing is not implemented.
 
+## 7. Several control channels
+
+Random-vibration controllers often control from several accelerometers. At each frequency line they combine the control ASDs into one control spectrum, by **average** or by **max** (extremal control), and drive the shaker so that this spectrum follows the profile [MIL-STD-810H]. Mark each of them `role=control` and set `control_scheme` in `test.json`.
+
+H1 needs one physical signal for the phase, so one control, `control_reference` (default: the first), stays the H1 reference p, as in ODS and modal software. The magnitude is then rescaled per bin to the combined control level, the spectrum a controller typically reports its own (magnitude-only) transmissibility against:
+
+```
+T_p     = g_p · G_pxᵢ / G_pp                     H1 vs control p, per unit table accel (as for one control)
+γ²ᵢ     = |G_pxᵢ|² / (G_pp · G_xᵢxᵢ)              coherence with control p
+G_ctrl  = avg_j or max_j ( G_jj / g_j² )          combined control ASD, table units [units²/Hz]
+s(f)    = √( (G_pp / g_p²) / G_ctrl )             real, dimensionless; ≤ 1 for max; s = 1 for one control
+Tᵢ      = s · T_pᵢ                                per unit of the controlled level
+T_relᵢ  = Tᵢ − s · (dᵢ·e)                         the table moves s per unit of controlled level
+T_el    = R T_rel                                 over the responses (every control is left out)
+```
+
+Because s is one real number per bin, it leaves the phase, the coherence, the MPC and the shapes (up to scale) unchanged. It only changes what "per g" means. With max control and a control sitting on a fixture resonance, s dips well below 1 near that resonance: the controller notched the drive there, so the unit saw less table motion per g of controlled level. The phase reference's own relative motion is 0 by definition. Every other control shows how far its location moved away from the phase reference, which is a direct view of fixture non-uniformity.
+
+| | Controller "transmissibility" | ODS / modal software | This tool |
+|---|---|---|---|
+| Magnitude | √(Gₓₓ / G_ctrl), no phase | H1 against one chosen channel | H1, scaled to G_ctrl |
+| Phase reference | none | one channel | control p |
+
+**Peaks are picked from T_p** (per unit table motion, before scaling). s(f) follows the control spectra, not the unit. Under max control a fixture resonance pulls s down, which can flatten a real mode on its flank: in the parity fixture at Δf = 2 Hz the scaled T loses the 224 Hz mode, which T_p and the single-control run both find.
+
+**Limits.** If the phase-reference control sits on a fixture resonance, that resonance is in T_p and in the coherence, so pick the stiffest control location for `control_reference`. `min` and weighted-average schemes are not implemented; nor are several shakers driven at once (MIMO), which needs multi-reference processing.
+
 ## Validation
 
 ### Analytical benchmark: base-driven cantilever
@@ -188,7 +215,7 @@ The pytest suite ([`python/tests/test_ods.py`](../python/tests/test_ods.py)) che
 
 - **Linear, stationary, steady-state response.** Rattles, gaps and amplitude-dependent isolators show up as low coherence.
 - **Single input along one axis per run.** Shapes from separate runs can't be combined unless they share a common reference.
-- **One reference.** Exactly one control (shaker) or one reference (field data) per run. Several controls, or multi-reference processing (several references at once), are not supported.
+- **One phase reference.** One reference channel per run: the control, one named control among several (§7), or one field reference. Multi-reference processing (several independent inputs at once, e.g. MIMO shaker tests) is not supported.
 - **ODS, not modes.** For modal parameters (fₙ, ζ, clean shapes for FE correlation), fit the transmissibilities with a modal-fit tool, e.g. MATLAB `modalfit` or a rational-fraction / pLSCF fit.
 - **Resolution.** For a lightly damped peak the half-power bandwidth is 2ζfₙ. Use ≥ 3 bins across it, or the peak will be under-resolved and its amplitude biased low. The Hann window alone reads the peak about 7 % low at 4 bins and about 2 % low at 8 bins, before random error (see the cantilever benchmark).
 - **Partly instrumented nodes** are drawn with zero motion in unmeasured directions. That's a display assumption, not a measurement.

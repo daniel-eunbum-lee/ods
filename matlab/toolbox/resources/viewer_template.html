@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ur+BRzbuaqNxBijJEUHH842Fq9PZfNVl5VGpthxd+Lg='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-j6tMKOf0fxk6LsPbytN8ZUO00LMRbEk6JqCxrKLd0HQ='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -186,6 +186,11 @@ const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n
 // has only a reference channel (control = -1): no table motion is known, so Absolute only.
 const HAS_CTRL = D.meta.control >= 0;
 const REF = HAS_CTRL ? D.meta.control : D.meta.reference;
+// Several controls: T is per unit of the combined (average or max) control level, and the table
+// moves SCALE[k] of that level; one control (or older data) means SCALE = 1.
+const CTRLS = D.meta.controls || (HAS_CTRL ? [D.meta.control] : []);
+const SCALE = D.scale || null;
+const tableAt = (k) => SCALE ? SCALE[k] : 1;
 
 // ---------- state ----------
 const S = {
@@ -205,9 +210,9 @@ function dispScale(k) {
 const dDotE = D.ch.map(c => c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2]);
 /**
  * Per-view channel transmissibility arrays, built once per view:
- *  abs: T as measured;  rel: T - d.e (motion relative to the table);
+ *  abs: T as measured;  rel: T - s d.e (motion relative to the table, which moves s; s = 1 for one control);
  *  el:  R (T - d.e) over response channels, R removing least-squares 6-DOF rigid motion.
- * The control channel is 0 in rel/el by definition.
+ * The (phase-reference) control channel is 0 in rel/el by definition.
  */
 const views = {};
 function viewArrays(mode) {
@@ -216,7 +221,7 @@ function viewArrays(mode) {
   for (let c = 0; c < NCH; c++) {
     const r = Float64Array.from(D.Tre[c]), i = Float64Array.from(D.Tim[c]);
     if (mode !== "abs") {
-      if (c === D.meta.control) { r.fill(0); i.fill(0); } else for (let k = 0; k < NF; k++) r[k] -= dDotE[c];
+      if (c === D.meta.control) { r.fill(0); i.fill(0); } else for (let k = 0; k < NF; k++) r[k] -= tableAt(k) * dDotE[c];
     }
     re.push(r); im.push(i);
   }
@@ -242,7 +247,7 @@ function nodeShapes(k, mode) {
     // Base nodes move with the table (known only with a control). Field data has no table:
     // a base node is then drawn from its own sensors, if any, like any other node.
     if (n.base && HAS_CTRL) {
-      const a = mode === "abs" ? sc : 0;
+      const a = mode === "abs" ? sc * tableAt(k) : 0;
       out.set(n.id, { re: D.meta.excitation.map(e => e * a), im: [0, 0, 0], measured: true });
       continue;
     }
@@ -557,7 +562,7 @@ function updateTable() {
     const [ar, ai] = chanT(S.k, c, "abs"), [vr, vi] = chanT(S.k, c, S.mode);
     const ph = Math.atan2(vi, vr) * 180 / Math.PI;
     const coh = D.coh[c][S.k];
-    return `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${c === REF ? (HAS_CTRL ? " (control)" : " (reference)") : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
+    return `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${c === REF ? (!HAS_CTRL ? " (reference)" : CTRLS.length > 1 ? " (control, phase ref)" : " (control)") : CTRLS.includes(c) ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
       `<td>${Math.hypot(ar, ai).toPrecision(3)}</td><td>${Math.hypot(vr, vi).toPrecision(3)}</td><td>${ph.toFixed(1)}</td>` +
       `<td>${(Math.hypot(vr, vi) * Math.abs(sc)).toPrecision(3)}</td><td class="${coh < 0.8 ? "lowcoh" : ""}">${coh.toFixed(3)}</td></tr>`;
   }).join("");
@@ -636,7 +641,8 @@ window.addEventListener("keydown", (e) => {
 // ---------- meta + loop ----------
 const m = D.meta;
 document.getElementById("meta").textContent = (HAS_CTRL
-  ? `${m.title} · input ${m.grms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]} · `
+  ? `${m.title} · input ${m.grms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]}` +
+    (CTRLS.length > 1 ? ` (${CTRLS.length} controls, ${m.scheme})` : "") + " · "
   : `${m.title} · reference ${D.ch[REF].name} ${m.grms.toFixed(2)} ${m.units} rms · `) +
   `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.n_avg} averages) · ${resp.length} response channels`;
 

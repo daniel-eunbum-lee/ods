@@ -72,6 +72,8 @@ def _cmd_run(a: argparse.Namespace) -> None:
     sp = res.spectra
     print(f"{len(test.channel_names)} channels, fs {test.fs:g} Hz, nfft {sp.nfft} (Δf {sp.f[1]:.3f} Hz), "
           f"{sp.n_avg} averages, {time.perf_counter() - t0:.1f} s")
+    if test.has_control and test.controls.size > 1:
+        print(f"{test.controls.size} controls ({test.control_scheme}), phase reference {test.channel_names[test.control]}")
     print(f"{len(res.peaks)} peaks: " + ", ".join(f"{p.f:.1f}" for p in res.peaks) + " Hz")
     for f in files + [viewer]:
         print(f"  wrote {f}")

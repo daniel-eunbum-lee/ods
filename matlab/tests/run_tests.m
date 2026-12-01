@@ -13,7 +13,7 @@ function varargout = run_tests(mode)
     tests = {@testSdofH1, @testSpectraErrors, @testRelativeTransmissibility, @testDisplacementUnits, ...
         @testMpcMac, @testRigidBodyProjector, @testNodeProjectors, @testParseDirection, ...
         @testFindPeaksPlateau, @testFindPeaksBandEdge, @testSplitCsvLine, @testSkewedControl, ...
-        @testExcitationAxis, @testReferenceRole, @testUntrustedInput, @testSafeOutput, ...
+        @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testSharedCases, @testEndToEndSynthetic};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
@@ -353,6 +353,113 @@ function testReferenceRole()
     check(isempty(loaded.control), 'excitation_axis null is fine for field data');
 end
 
+function testMultiControl()
+    % Several role=control channels combined as a controller does (Python: tests/test_multi_control.py).
+    % The shared case parity-box-multi checks the numbers against Python; this checks the rules.
+    here = fileparts(mfilename('fullpath'));
+    src = fullfile(here, '..', '..', 'testdata', 'data', 'parity-multi');
+    opts = struct('df', 4, 'band', [20 450]);
+    test = ods.loadTest(src);
+    check(isequal(test.channelNames(test.controls), {'CTRL3', 'CTRL', 'CTRL2'}), 'every control, in column order');
+    check(strcmp(test.channelNames{test.control}, 'CTRL') && test.reference == test.control, 'named phase reference');
+    check(strcmp(test.controlScheme, 'max') && ~any(ismember(test.controls, test.responses)), 'scheme; controls not in the shape');
+
+    res = ods.runPipeline(test, opts);
+    gains = test.channelDirs(test.controls, :) * test.excitation(:);
+    checkClose(res.Gctrl, max(res.sp.Gxx(:, test.controls) ./ (gains' .^ 2), [], 2), 1e-12, 0, 'Gctrl = max of the controls');
+    check(all(res.ctrlScale <= 1 + 1e-12), 'max scheme: s <= 1');
+    check(all(res.Trel(:, test.control) == 0), 'phase reference has no relative motion');
+    [~, k] = min(abs(res.sp.f - 180));
+    [U, ids] = ods.nodeShapes(res, k, 'abs');
+    i100 = find(ids == 100);
+    sc = ods.accelToDisplacement(1, res.sp.f(k), test.units);
+    checkClose(U(i100, :), test.excitation * sc * res.ctrlScale(k), 1e-12, 0, 'base node moves s x table');
+    Ur = ods.nodeShapes(res, k, 'rel');
+    check(all(Ur(i100, :) == 0), 'base node at rest in rel');
+
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    ods.exportResults(res, fullfile(d, 'out'));
+    r = load(fullfile(d, 'out', 'ods_results.mat'));
+    check(strcmp(r.control_scheme, 'max') && isequal(r.control_channels(:)', test.controls) && ...
+        r.reference_channel == test.control, 'export: controls, scheme, phase reference');
+    check(isequal(r.Gctrl, res.Gctrl) && isequal(r.ctrl_scale, res.ctrlScale), 'export: Gctrl, ctrl_scale');
+    asdHead = regexp(ods.readText(fullfile(d, 'out', 'asd.csv')), '\n', 'split');
+    check(~isempty(regexp(asdHead{1}, ',control_max_g\^2/Hz$', 'once')), 'asd.csv control column: %s', asdHead{1});
+    html = ods.readText(ods.buildViewer(res, fullfile(d, 'out', 'v.html'), 'multi'));
+    check(~isempty(strfind(html, '"controls":[0,1,29],"scheme":"max"')) && ~isempty(strfind(html, '"scale":[')), ...
+        'viewer meta has controls, scheme and scale'); %#ok<STREMP>
+
+    % Identical controls (exact copies of CTRL, one inverted): s = 1 and the one-control result
+    single = ods.runPipeline(ods.loadTest(fullfile(here, '..', '..', 'testdata', 'data', 'parity')), opts);
+    c = single.test.control;
+    t3 = single.test;
+    t3.data = [t3.data, t3.data(:, c), -t3.data(:, c)];
+    t3.channelNames = [t3.channelNames, {'CTRL2', 'CTRL3'}];
+    t3.channelNodes = [t3.channelNodes; 101; 103];
+    t3.channelDirs = [t3.channelDirs; 0 0 1; 0 0 -1];
+    t3.controls = [c, numel(t3.channelNames) - 1, numel(t3.channelNames)];
+    t3.controlScheme = 'average';
+    r3 = ods.runPipeline(t3, opts);
+    checkClose(r3.ctrlScale(2:end), ones(numel(r3.sp.f) - 1, 1), 1e-12, 0, 'identical controls: s = 1');
+    rs = single.test.responses;
+    checkClose(r3.Tel(:, rs), single.Tel(:, rs), 1e-9, 1e-12, 'identical controls: elastic view unchanged');
+    check(isequal([r3.peaks.f], [single.peaks.f]), 'identical controls: same peaks');
+    check(numel(single.ctrlScale) == numel(single.sp.f) && all(single.ctrlScale == 1), 'one control: s = 1');
+
+    % Loading rules on edited copies of test.json / channels.csv
+    copyFolderFiles(src, fullfile(d, 't'));
+    t = fullfile(d, 't');
+    base = '{"fs": 1024, "units": "g", "excitation_axis": "Z", "time_file": "time.mat"';
+    writeText(fullfile(t, 'test.json'), [base '}']);
+    checkLoadFails(t, 'several controls without a scheme', '3 channels have role=control: set control_scheme');
+    loaded = ods.loadTest(fullfile(src));   % untouched source still loads
+    check(numel(loaded.controls) == 3, 'source loads');
+    writeText(fullfile(t, 'test.json'), [base ', "control_scheme": "rms"}']);
+    checkLoadFails(t, 'unknown scheme', 'control_scheme must be ''average'' or ''max''');
+    writeText(fullfile(t, 'test.json'), [base ', "control_scheme": "max", "control_reference": "N1Z"}']);
+    checkLoadFails(t, 'phase reference not a control', 'control_reference must name a role=control channel');
+    writeText(fullfile(t, 'test.json'), [base ', "control_scheme": "Average"}']);
+    loaded = ods.loadTest(t);
+    check(strcmp(loaded.controlScheme, 'average') && strcmp(loaded.channelNames{loaded.control}, 'CTRL3'), ...
+        'scheme is case-insensitive; phase reference defaults to the first control');
+    chText = ods.readText(fullfile(src, 'channels.csv'));
+    writeText(fullfile(t, 'channels.csv'), strrep(chText, 'CTRL2,101,+Z,control', 'CTRL2,101,+X,control'));
+    threw = false;
+    try
+        ods.runPipeline(ods.loadTest(t), opts);
+    catch err
+        threw = ~isempty(strfind(err.message, 'Control ''CTRL2'' direction is 90 deg')); %#ok<STREMP>
+    end
+    check(threw, 'a skewed control is named');
+    writeText(fullfile(t, 'channels.csv'), [chText 'CTRL4,102,+Z,control' char(10)]);
+    checkLoadFails(t, 'a control missing from the time data', 'not in the time data: CTRL4');
+    writeText(fullfile(t, 'channels.csv'), chText);
+    writeText(fullfile(t, 'test.json'), [base ', "control_scheme": 2}']);
+    checkLoadFails(t, 'numeric scheme', 'control_scheme must be ''average'' or ''max''');
+    % One constant control among several is named
+    tc = test;
+    tc.data(:, tc.controls(3)) = 0;
+    threw = false;
+    try
+        ods.runPipeline(tc, opts);
+    catch err
+        threw = ~isempty(strfind(err.message, 'Control channel ''CTRL2'' is constant')); %#ok<STREMP>
+    end
+    check(threw, 'a constant control is named');
+    % Peaks come from the unscaled T: at df 2 Hz the scaled one loses the real 224 Hz mode
+    r2 = ods.runPipeline(test, struct('df', 2, 'band', [20 450]));
+    s2 = ods.runPipeline(single.test, struct('df', 2, 'band', [20 450]));
+    check(any([r2.peaks.f] == 224) && isequal([r2.peaks.f], [s2.peaks.f]), 'df 2 Hz peaks include 224 Hz');
+    % Field data must not carry control settings
+    f = fullfile(d, 'f');
+    copyFolderFiles(fullfile(here, '..', '..', 'testdata', 'data', 'parity-field'), f);
+    writeText(fullfile(f, 'test.json'), '{"fs": 1024, "units": "g", "time_file": "time.mat", "control_scheme": "max"}');
+    checkLoadFails(f, 'scheme without a control', 'control_scheme applies only to a shaker test');
+    writeText(fullfile(f, 'test.json'), '{"fs": 1024, "units": "g", "time_file": "time.mat", "control_reference": "N1Z"}');
+    checkLoadFails(f, 'phase reference without a control', 'control_reference applies only to a shaker test');
+end
+
 function t = dropChannels(t, cols)
     % The test struct without the given channel columns (reference index kept consistent).
     keep = setdiff(1:numel(t.channelNames), cols);
@@ -527,6 +634,8 @@ function a = sharedActuals(res)
     a.disp = res.disp;
     a.disp_el = res.dispEl;
     a.rigid_R = res.rigidR;
+    a.Gctrl = res.Gctrl;
+    a.ctrl_scale = res.ctrlScale;
     a.nfft = res.sp.nfft;
     a.n_avg = res.sp.nAvg;
     a.peak_index = [res.peaks.index];

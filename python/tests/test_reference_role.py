@@ -97,10 +97,10 @@ def test_reference_count_must_be_one(both, tmp_path, roles, message):
         load_test(d)
 
 
-def test_two_controls_are_rejected(both, tmp_path):
+def test_two_controls_need_a_control_scheme(both, tmp_path):
     d = shutil.copytree(both[0], tmp_path / "t")
     _set_roles(d, {"N1Z": "control"})
-    with pytest.raises(ValueError, match="found 2 control and 0 reference"):
+    with pytest.raises(ValueError, match="2 channels have role=control: set control_scheme"):
         load_test(d)
 
 

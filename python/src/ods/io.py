@@ -2,15 +2,18 @@
 
 Expected directory layout (the synthetic generator writes the same thing)::
 
-    test.json      {"fs": 5120, "units": "g", "excitation_axis": "Z", "time_file": "time.npz"}
+    test.json      {"fs": 5120, "units": "g", "excitation_axis": "Z", "time_file": "time.npz",
+                    "control_scheme": "average" | "max",   (needed with several controls)
+                    "control_reference": "CTRL1"}          (optional; phase reference, default first control)
     time.npz       data (N, nch), channels (nch,)      -- or --
     time.mat       data (N, nch), channels (cellstr), fs   (MATLAB-friendly) -- or --
     time.csv       header = channel names; optional first column "time" (s)
     geometry.csv   node,x,y,z[,base]                    (base=1: shaker table / fixture point)
     channels.csv   channel,node,direction,role          (direction "+X"/"-Z" or "dx dy dz";
                                                          role "control", "reference" or "response":
-                                                         one control (shaker table accelerometer) or
-                                                         one reference (field data), not both)
+                                                         one or more controls (shaker table
+                                                         accelerometers) or one reference (field
+                                                         data), not both)
     lines.csv      node_a,node_b                        (optional, display wireframe)
 
 All channels must come from one synchronised recording (one test axis).
@@ -37,6 +40,8 @@ _WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
 }
 _MAT_NUMERIC = {"double", "single", "logical"} | {f"{s}int{b}" for s in ("", "u") for b in (8, 16, 32, 64)}
 _MAT_TEXT = {"cell", "char"}
+# How a vibration controller combines several control ASDs into the one it holds to the profile.
+CONTROL_SCHEMES = ("average", "max")
 
 # Largest time-data array load_test accepts, as declared by the file (bytes, float64). A small
 # crafted file can declare a huge array, or decompress to one (a .mat "zip bomb"); this refuses
@@ -53,7 +58,9 @@ class TestData:
     channel_names: list[str]
     channel_nodes: np.ndarray  # (nch,) node id per channel
     channel_dirs: np.ndarray  # (nch, 3) unit vectors, global axes
-    control: int | None  # column of the control (table) accelerometer; None for field data
+    # Column of the control (table) accelerometer that sets the phase (the H1 reference); with
+    # several controls this is the phase reference among them. None for field data.
+    control: int | None
     node_ids: np.ndarray  # (nn,)
     node_xyz: np.ndarray  # (nn, 3)
     node_is_base: np.ndarray  # (nn,) bool
@@ -61,16 +68,29 @@ class TestData:
     # Column every channel is referenced to (H1 and coherence). With a control this is the
     # control; field data names a response channel with role=reference instead.
     reference: int | None = None
+    # Every control column (the phase reference included); defaults to [control]. With several,
+    # control_scheme says how a controller combines their ASDs: "average" or "max".
+    controls: np.ndarray | None = None
+    control_scheme: str | None = None
 
     def __post_init__(self) -> None:
         # reference defaults to the control. dataclasses.replace(t, control=k) keeps the old
-        # reference, so pass reference=k as well when moving the control.
+        # reference and controls, so pass reference=k (and controls containing k) as well.
         if self.reference is None:
             if self.control is None:
                 raise ValueError("TestData needs a control or a reference channel")
             self.reference = self.control
         elif self.control is not None and self.reference != self.control:
             raise ValueError("With a control channel the reference must be the control")
+        if self.controls is None:
+            self.controls = np.array([] if self.control is None else [self.control], dtype=int)
+        self.controls = np.asarray(self.controls, dtype=int)
+        if self.control is None and self.controls.size:
+            raise ValueError("controls given without a control (phase reference) channel")
+        if self.control is not None and self.control not in self.controls:
+            raise ValueError("The control (phase reference) must be one of the controls")
+        if self.controls.size > 1 and self.control_scheme not in CONTROL_SCHEMES:
+            raise ValueError(f"Several controls need control_scheme {' or '.join(CONTROL_SCHEMES)}, got {self.control_scheme!r}")
 
     @property
     def has_control(self) -> bool:
@@ -81,10 +101,10 @@ class TestData:
     def responses(self) -> np.ndarray:
         """Column indices of the channels that make up the shape.
 
-        With a control that is every channel except the control (it measures the table, not
+        With controls that is every channel except the controls (they measure the table, not
         the unit). A reference is a sensor on the structure, so it is part of the shape.
         """
-        return np.array([i for i in range(len(self.channel_names)) if i != self.control], dtype=int)
+        return np.array([i for i in range(len(self.channel_names)) if i not in self.controls], dtype=int)
 
     @property
     def others(self) -> np.ndarray:
@@ -297,6 +317,9 @@ def load_test(test_dir: str | Path) -> TestData:
     channel_nodes = np.array([int(chan_rows[n]["node"]) for n in names])
     channel_dirs = np.array([parse_direction(chan_rows[n]["direction"]) for n in names])
     roles = [chan_rows[n].get("role", "response").lower() for n in names]
+    absent = [c for c, r in chan_rows.items() if r.get("role", "").lower() == "control" and c not in names]
+    if absent:  # dropping one silently would change the combined control spectrum
+        raise ValueError(f"role=control channel(s) in channels.csv but not in the time data: {absent}")
     controls = [i for i, r in enumerate(roles) if r == "control"]
     references = [i for i, r in enumerate(roles) if r == "reference"]
     if controls and references:
@@ -304,14 +327,34 @@ def load_test(test_dir: str | Path) -> TestData:
             "channels.csv has both role=control and role=reference: use control for a shaker test "
             "(the table accelerometer) or reference for field data, not both"
         )
-    if len(controls) > 1 or len(references) > 1 or not (controls or references):
+    if len(references) > 1 or not (controls or references):
         raise ValueError(
-            f"Need exactly one channel with role=control (shaker test) or role=reference (field data), "
-            f"found {len(controls)} control and {len(references)} reference"
+            f"Need one or more channels with role=control (shaker test) or exactly one with role=reference "
+            f"(field data), found {len(controls)} control and {len(references)} reference"
+        )
+    if len(names) <= len(controls) or len(names) < 2:
+        raise ValueError("Need at least one channel besides the control(s) or reference: there is nothing to compare with it")
+
+    scheme = meta.get("control_scheme")  # JSON null means "not set"
+    ctrl_ref = meta.get("control_reference")
+    if not controls:
+        for key in ("control_scheme", "control_reference"):
+            if meta.get(key) is not None:
+                raise ValueError(f"{key} applies only to a shaker test with role=control channel(s); remove it for field data")
+    if scheme is not None:
+        if not isinstance(scheme, str) or scheme.strip().lower() not in CONTROL_SCHEMES:
+            raise ValueError(f"control_scheme must be {' or '.join(map(repr, CONTROL_SCHEMES))}, got {scheme!r}")
+        scheme = scheme.strip().lower()
+    elif len(controls) > 1:
+        raise ValueError(
+            f"{len(controls)} channels have role=control: set control_scheme in test.json to "
+            f"{' or '.join(map(repr, CONTROL_SCHEMES))}, as the vibration controller combined them"
         )
     control = controls[0] if controls else None
-    if len(names) < 2:
-        raise ValueError("Need at least one channel besides the control or reference: there is nothing to compare with it")
+    if ctrl_ref is not None:
+        if not isinstance(ctrl_ref, str) or ctrl_ref not in names or names.index(ctrl_ref) not in controls:
+            raise ValueError(f"control_reference must name a role=control channel, got {ctrl_ref!r}")
+        control = names.index(ctrl_ref)
     reference = control if control is not None else references[0]
 
     lines: list[tuple[int, int]] = []
@@ -336,7 +379,7 @@ def load_test(test_dir: str | Path) -> TestData:
             raise ValueError(f"excitation_axis must be X, Y or Z (optionally signed), got {meta['excitation_axis']!r}")
         excitation = parse_direction(axis_name)
     else:
-        excitation = channel_dirs[control]
+        excitation = channel_dirs[control]  # the phase-reference control's direction
 
     return TestData(
         fs=fs,
@@ -352,4 +395,6 @@ def load_test(test_dir: str | Path) -> TestData:
         node_is_base=node_is_base,
         lines=lines,
         reference=reference,
+        controls=np.array(controls, dtype=int),
+        control_scheme=scheme,
     )

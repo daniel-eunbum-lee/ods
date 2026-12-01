@@ -54,3 +54,21 @@ def compute_spectra(data: np.ndarray, control: int, fs: float, nfft: int, overla
     step = nfft - int(nfft * overlap)
     n_avg = 1 + (n - nfft) // step
     return Spectra(f=f, T=T.T, coh=coh.T, Gbb=Gbb, Gxx=Gxx.T, nfft=nfft, n_avg=n_avg)
+
+
+def combine_controls(Gxx: np.ndarray, controls: np.ndarray, gains: np.ndarray, scheme: str | None) -> np.ndarray:
+    """The control ASD a vibration controller holds to the profile, in table units (units^2/Hz).
+
+    Each control's ASD is divided by its gain^2 (g = d.e: a sensor at an angle to the
+    excitation axis reads g x the table motion) and the results are averaged or maxed line by
+    line, as controllers do with several control channels. One control: its ASD / g^2.
+    ``Gxx`` is (nf, nch).
+    """
+    G = Gxx[:, controls] / np.asarray(gains, dtype=float)[None, :] ** 2
+    if G.shape[1] == 1:
+        return G[:, 0]
+    if scheme == "average":
+        return G.mean(axis=1)
+    if scheme == "max":
+        return G.max(axis=1)
+    raise ValueError(f"Unknown control_scheme {scheme!r}")
