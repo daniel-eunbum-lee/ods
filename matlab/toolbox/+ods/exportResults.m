@@ -10,6 +10,9 @@ function written = exportResults(res, outDir)
 
     hasControl = ~isempty(t.control);
     if ~isfield(t, 'reference'), t.reference = t.control; end   % hand-built struct
+    if ~isfield(t, 'controls'), t.controls = t.control; end
+    if ~isfield(t, 'controlScheme') || isempty(t.controlScheme), t.controlScheme = 'single'; end
+    multi = hasControl && numel(t.controls) > 1;
 
     % --- everything, as MATLAB arrays
     % Relative / elastic arrays exist only with a control (shaker test); field data leaves them out.
@@ -20,6 +23,9 @@ function written = exportResults(res, outDir)
         r.T_rel = res.Trel; r.T_elastic = res.Tel;
         r.disp_elastic_mm_per_unit = res.dispEl; r.rigid_R = res.rigidR;
         r.reference_role = 'control';
+        r.control_channels = t.controls;   % 1-based, the phase reference is reference_channel
+        r.control_scheme = t.controlScheme;
+        r.Gctrl = res.Gctrl; r.ctrl_scale = res.ctrlScale;
     else
         r.reference_role = 'reference';
     end
@@ -50,7 +56,13 @@ function written = exportResults(res, outDir)
     writeTable(p, [{'f_hz'}, names], [f, sp.coh(keep, :)]);
     written{end + 1} = p;
     p = fullfile(outDir, 'asd.csv');
-    writeTable(p, [{'f_hz'}, strcat(names, ['_' unit2])], [f, sp.Gxx(keep, :)]);
+    asdHead = [{'f_hz'}, strcat(names, ['_' unit2])];
+    asdCols = [f, sp.Gxx(keep, :)];
+    if multi   % the combined control spectrum the controller held
+        asdHead{end + 1} = ['control_' t.controlScheme '_' unit2];
+        asdCols = [asdCols, res.Gctrl(keep)];
+    end
+    writeTable(p, asdHead, asdCols);
     written{end + 1} = p;
 
     p = fullfile(outDir, 'ods_peaks.csv');

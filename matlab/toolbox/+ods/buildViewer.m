@@ -15,20 +15,29 @@ function outPath = buildViewer(res, outPath, title)
 
     if strcmpi(t.units, 'g'), toSi = ods.G0(); else, toSi = 1; end
     if ~isfield(t, 'reference'), t.reference = t.control; end   % hand-built struct
+    if ~isfield(t, 'controls'), t.controls = t.control; end
+    if ~isfield(t, 'controlScheme') || isempty(t.controlScheme), scheme = 'single'; else, scheme = t.controlScheme; end
+    multi = numel(t.controls) > 1;
+    if isempty(t.control), scheme = 'none'; end
     if isempty(t.control)
         % Field data: control -1 tells the page to offer the Absolute view only.
         ctrl0 = -1;
         grms = std(t.data(:, t.reference), 1);   % rms at the reference sensor
         excitation = zeros(1, 0);
+    elseif multi   % rms of the combined control spectrum the controller held to the profile
+        ctrl0 = t.control - 1;
+        grms = sqrt(sum(res.Gctrl(2:end)) * (sp.f(2) - sp.f(1)));
+        excitation = t.excitation;
     else
         ctrl0 = t.control - 1;
         grms = std(t.data(:, t.control), 1) / max(abs(t.channelDirs(t.control, :) * t.excitation(:)), 0.5);   % table rms
         excitation = t.excitation;
     end
     meta = sprintf(['{"title":%s,"fs":%s,"df":%s,"n_avg":%d,"units":%s,"to_si":%s,' ...
-        '"excitation":%s,"band":%s,"control":%d,"reference":%d,"grms":%s}'], ...
+        '"excitation":%s,"band":%s,"control":%d,"reference":%d,"controls":%s,"scheme":%s,"grms":%s}'], ...
         jstr(title), num(t.fs), num(sp.f(2) - sp.f(1)), sp.nAvg, jstr(t.units), num(toSi), ...
-        arr(excitation, '%.6g'), arr(res.band, '%.6g'), ctrl0, t.reference - 1, num(grms));
+        arr(excitation, '%.6g'), arr(res.band, '%.6g'), ctrl0, t.reference - 1, ...
+        arr(reshape(t.controls, 1, []) - 1, '%d'), jstr(scheme), num(grms));
 
     chParts = cell(1, nch);
     for c = 1:nch
@@ -75,6 +84,9 @@ function outPath = buildViewer(res, outPath, title)
         ',"rigidR":' mat(round(res.rigidR * 1e8) / 1e8, '%.8g'), ...
         ',"proj":{' strjoin(projParts, ',') '}', ...
         ',"peaks":[' strjoin(pkParts, ',') ']'];
+    if multi   % table motion per unit of controlled level, for the relative view and base nodes
+        json = [json ',"scale":' arr(res.ctrlScale(keep), '%.6g')];
+    end
     if isempty(t.control)   % field data: peaks come from the response ASDs, so plot those
         json = [json ',"asd":' mat(sp.Gxx(keep, :).', '%.5g')];
     end

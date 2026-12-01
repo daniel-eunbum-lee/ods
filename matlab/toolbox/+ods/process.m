@@ -18,6 +18,10 @@ function res = process(testDir, outDir, opts)
     sp = res.sp;
     fprintf('%d channels, fs %g Hz, nfft %d (df %.3f Hz), %d averages, %.1f s\n', ...
         numel(test.channelNames), test.fs, sp.nfft, sp.f(2), sp.nAvg, toc);
+    if ~isempty(test.control) && numel(test.controls) > 1
+        fprintf('%d controls (%s), phase reference %s\n', numel(test.controls), test.controlScheme, ...
+            test.channelNames{test.control});
+    end
     fprintf('%d peaks: %s Hz\n', numel(res.peaks), strjoin(arrayfun(@(p) sprintf('%.1f', p.f), ...
         res.peaks, 'UniformOutput', false), ', '));
     fprintf('  wrote %s\n', files{:});

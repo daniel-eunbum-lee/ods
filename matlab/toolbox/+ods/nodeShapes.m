@@ -4,7 +4,8 @@ function [U, nodeIds, measured] = nodeShapes(res, k, mode)
 %     mode     : 'abs' (as measured), 'rel' (relative to table), 'el' (rigid body removed)
 %     U        : nn x 3 complex; animate real(U * exp(1i*phi))
 %     measured : nn x 1 logical; unmeasured, non-base nodes are returned as zero
-%   Base (table) nodes move with the table in 'abs' and are at rest otherwise. Field data (no
+%   Base (table) nodes move with the table in 'abs' (by res.ctrlScale(k) with several controls,
+%   since T is then per unit of the combined control level) and are at rest otherwise. Field data (no
 %   control, a role=reference channel) has only 'abs'; base nodes are drawn from their own
 %   sensors there (no table motion is known), and unmeasured ones are marked unmeasured.
     t = res.test;
@@ -20,6 +21,8 @@ function [U, nodeIds, measured] = nodeShapes(res, k, mode)
         otherwise, error('ods:nodeShapes', 'mode must be abs, rel or el');
     end
     sc = ods.accelToDisplacement(1, res.sp.f(k), t.units);
+    table = 1;   % table motion per unit of T's input
+    if hasControl && isfield(res, 'ctrlScale') && ~isempty(res.ctrlScale), table = res.ctrlScale(k); end
     proj = ods.nodeProjectors(t.nodeIds, t.channelNodes, t.channelDirs, t.responses);
     projIds = [proj.nodeId];
 
@@ -31,7 +34,7 @@ function [U, nodeIds, measured] = nodeShapes(res, k, mode)
         if t.nodeIsBase(i) && hasControl   % field data: a base node is drawn from its own sensors
             measured(i) = true;
             if strcmp(mode, 'abs')
-                U(i, :) = t.excitation * sc;
+                U(i, :) = t.excitation * sc * table;
             end
             continue
         end

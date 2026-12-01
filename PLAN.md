@@ -84,3 +84,18 @@ reference only, and only the Absolute view exists.
    and Elastic disabled, base nodes at rest, ASD spectrum, "reference" labels. New CSP hash.
 5. Tests (pytest + Octave), docs (data-format, method, how-to-use, sqa R16, CHANGELOG).
 6. Independent reviewer agent; fix findings; re-run both suites.
+
+## Phase 7 — several control channels (branch `feat/multi-control`)
+Controllers combine several control ASDs line by line (average or max). Option 1b, chosen by the
+user: one control (`control_reference`, default the first) is the H1 phase reference; |T| is
+scaled per bin by s = sqrt((G_pp/g_p²)/G_ctrl) to the combined control level.
+1. Loader: any number of controls; `control_scheme` required with more than one; optional
+   `control_reference`; both rejected for field data. `TestData.control` = phase reference,
+   new `controls`, `control_scheme`; `responses` excludes every control.
+2. Pipeline: gain check per control; `combine_controls`; T scaled by s; T_rel = T − s·(d·e);
+   peaks from the unscaled T (s hides the real 224 Hz mode on the fixture-resonance flank at df 2). One control: s = 1
+   and bit-identical results.
+3. Export: `control_channels`, `control_scheme`, `Gctrl`, `ctrl_scale`; combined column in asd.csv.
+   Viewer: `controls`, `scheme`, `scale` (rel view and base nodes), labels. New CSP hash.
+4. MATLAB mirror; shared case `parity-box-multi` (generator `make_multicontrol_fixture.py`).
+5. Tests, docs (data-format, method §7, how-to-use, sqa R17, CHANGELOG), reviewer.

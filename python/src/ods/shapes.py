@@ -19,14 +19,18 @@ class Peak:
     mpc: float  # modal phase collinearity of the absolute shape, 1 = real (standing)
 
 
-def relative_transmissibility(T: np.ndarray, dirs: np.ndarray, excitation: np.ndarray) -> np.ndarray:
+def relative_transmissibility(T: np.ndarray, dirs: np.ndarray, excitation: np.ndarray, scale: np.ndarray | None = None) -> np.ndarray:
     """Remove the rigid table motion: T_rel = T - d.e per channel.
 
     A sensor along the excitation axis sees the table motion at T = 1, so T - 1 is the
     motion relative to the fixture. A cross-axis sensor (d.e = 0) has nothing to
     subtract; a skewed sensor subtracts its projection. ``T`` is (nf, nch).
+
+    ``scale`` (nf,) is the table motion per unit of T's input when that is not 1: with
+    several controls T is per unit of the combined control level, and the table moves s(f).
     """
-    return T - (dirs @ excitation)[None, :]
+    rigid = (dirs @ excitation)[None, :]
+    return T - (rigid if scale is None else scale[:, None] * rigid)
 
 
 def accel_to_displacement(A: np.ndarray, f: np.ndarray, units: str = "g") -> np.ndarray:

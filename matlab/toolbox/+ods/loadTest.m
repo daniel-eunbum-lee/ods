@@ -2,11 +2,13 @@ function test = loadTest(testDir)
 %LOADTEST Load one shaker run: time histories + geometry.
 %   test = ods.loadTest(testDir) reads the same folder layout as the Python tool:
 %
-%     test.json     {"fs":5120, "units":"g", "excitation_axis":"Z", "time_file":"time.mat"}
+%     test.json     {"fs":5120, "units":"g", "excitation_axis":"Z", "time_file":"time.mat",
+%                    "control_scheme":"average"|"max",   (needed with several controls)
+%                    "control_reference":"CTRL1"}        (optional phase reference; default the first control)
 %     time.mat      data (N x nch), channels (cellstr), fs     -- or --
 %     time.csv      header = channel names; optional first column "time" (s)
 %     geometry.csv  node,x,y,z[,base]
-%     channels.csv  channel,node,direction,role   (one role=control for a shaker test,
+%     channels.csv  channel,node,direction,role   (one or more role=control for a shaker test,
 %                                                  or one role=reference for field data)
 %     lines.csv     node_a,node_b                 (optional)
 %
@@ -14,10 +16,11 @@ function test = loadTest(testDir)
 %
 %   Returned struct fields:
 %     fs, units, excitation (1x3), data (N x nch), channelNames (1 x nch cellstr),
-%     channelNodes (nch x 1), channelDirs (nch x 3), control (column index, [] for field
-%     data), reference (H1 column: the control, or the role=reference channel), responses
-%     (shape channels: all but the control), nodeIds, nodeXyz, nodeIsBase, lines (L x 2).
-%     excitation is 1x0 for field data (no table).
+%     channelNodes (nch x 1), channelDirs (nch x 3), control (the phase-reference control
+%     column, [] for field data), controls (every control column, 1 x k), controlScheme
+%     ('average', 'max', or '' when not set), reference (H1 column: the control, or the
+%     role=reference channel), responses (shape channels: all but the controls), nodeIds,
+%     nodeXyz, nodeIsBase, lines (L x 2). excitation is 1x0 for field data (no table).
 
     meta = struct();
     metaPath = fullfile(testDir, 'test.json');
@@ -90,19 +93,56 @@ function test = loadTest(testDir)
     for c = 1:nch
         test.channelDirs(c, :) = ods.parseDirection(chDirs{loc(c)});
     end
+    absent = chNames(strcmp(chRoles, 'control') & ~ismember(chNames, names));
+    if ~isempty(absent)   % dropping one silently would change the combined control spectrum
+        error('ods:loadTest', 'role=control channel(s) in channels.csv but not in the time data: %s', strjoin(absent(:)', ', '));
+    end
     controls = find(strcmp(chRoles(loc), 'control'));
     references = find(strcmp(chRoles(loc), 'reference'));
     if ~isempty(controls) && ~isempty(references)
         error('ods:loadTest', ['channels.csv has both role=control and role=reference: use control for a ' ...
             'shaker test (the table accelerometer) or reference for field data, not both']);
     end
-    if numel(controls) > 1 || numel(references) > 1 || (isempty(controls) && isempty(references))
-        error('ods:loadTest', ['Need exactly one channel with role=control (shaker test) or ' ...
-            'role=reference (field data), found %d control and %d reference'], numel(controls), numel(references));
+    if numel(references) > 1 || (isempty(controls) && isempty(references))
+        error('ods:loadTest', ['Need one or more channels with role=control (shaker test) or exactly one ' ...
+            'with role=reference (field data), found %d control and %d reference'], numel(controls), numel(references));
+    end
+    controls = controls(:)';
+
+    if nch <= numel(controls) || nch < 2
+        error('ods:loadTest', 'Need at least one channel besides the control(s) or reference: there is nothing to compare with it');
     end
 
-    if nch < 2
-        error('ods:loadTest', 'Need at least one channel besides the control or reference: there is nothing to compare with it');
+    % --- several controls: how the controller combined them, and which one sets the phase
+    schemes = {'average', 'max'};
+    if isempty(controls)
+        for key = {'control_scheme', 'control_reference'}
+            if isSet(meta, key{1})
+                error('ods:loadTest', '%s applies only to a shaker test with role=control channel(s); remove it for field data', key{1});
+            end
+        end
+    end
+    scheme = '';
+    if isSet(meta, 'control_scheme')
+        raw = meta.control_scheme;
+        if ischar(raw) && isrow(raw), scheme = lower(strtrim(raw)); end
+        if ~any(strcmp(scheme, schemes))
+            error('ods:loadTest', 'control_scheme must be ''average'' or ''max'', got %s', describe(raw));
+        end
+    elseif numel(controls) > 1
+        error('ods:loadTest', ['%d channels have role=control: set control_scheme in test.json to ' ...
+            '''average'' or ''max'', as the vibration controller combined them'], numel(controls));
+    end
+    control = [];
+    if ~isempty(controls), control = controls(1); end
+    if isSet(meta, 'control_reference')
+        raw = meta.control_reference;
+        k = [];
+        if ischar(raw) && isrow(raw), k = find(strcmp(names(:)', raw), 1); end
+        if isempty(k) || ~ismember(k, controls)
+            error('ods:loadTest', 'control_reference must name a role=control channel, got %s', describe(raw));
+        end
+        control = k;
     end
 
     % --- lines
@@ -140,7 +180,7 @@ function test = loadTest(testDir)
         end
         test.excitation = ods.parseDirection(axisName);
     else
-        test.excitation = test.channelDirs(controls, :);
+        test.excitation = test.channelDirs(control, :);   % the phase-reference control's direction
     end
 
     test.fs = fs;
@@ -148,10 +188,13 @@ function test = loadTest(testDir)
     if isfield(meta, 'units'), test.units = meta.units; end
     test.data = data;
     test.channelNames = names(:)';
-    % control is [] for field data; reference is the column H1 is taken against (= control on a
-    % shaker). A reference sits on the structure, so it stays in responses (the shape channels).
-    test.control = controls;
-    if isempty(controls), test.reference = references; else, test.reference = controls; end
+    % control is [] for field data; reference is the column H1 is taken against (= the
+    % phase-reference control on a shaker). A reference sits on the structure, so it stays in
+    % responses (the shape channels); controls do not.
+    test.control = control;
+    test.controls = controls;
+    test.controlScheme = scheme;
+    if isempty(controls), test.reference = references; else, test.reference = control; end
     test.responses = setdiff(1:nch, controls);
     test.nodeIds = nodeIds(:);
     test.nodeXyz = nodeXyz;
@@ -315,5 +358,22 @@ function checkSize(nbytes, path)
     if nbytes > maxBytes
         error('ods:loadTest', '%s: time data would take %.3g GiB, above the %.3g GiB limit', ...
             path, nbytes / 2^30, maxBytes / 2^30);
+    end
+end
+
+function tf = isSet(meta, key)
+%ISSET True when test.json has key and it is not null. jsondecode gives [] for both null and an
+%   empty array, so [] also counts as not set here (Python rejects an empty array).
+    tf = isfield(meta, key) && ~(isnumeric(meta.(key)) && isempty(meta.(key)));
+end
+
+function txt = describe(raw)
+%DESCRIBE A test.json value for an error message: 'text' quoted, anything else by value/class.
+    if ischar(raw)
+        txt = ['''' raw ''''];
+    elseif isnumeric(raw) || islogical(raw)
+        txt = mat2str(raw);
+    else
+        txt = class(raw);
     end
 end

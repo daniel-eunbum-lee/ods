@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Several control channels: mark each `role=control` and set `control_scheme` (`"average"` or `"max"`) in `test.json`, as the vibration controller combined them. One control (`control_reference`, default the first) sets the phase; |T| is scaled per bin to the combined control level, so it reads per g of controlled input. All three views are kept; peaks are picked before the scaling. Single-control results are unchanged. Python and MATLAB; new shared case `parity-box-multi`.
+- `ods_results.npz` / `.mat` gain `control_channels`, `control_scheme`, `Gctrl` (combined control ASD) and `ctrl_scale` (s); `asd.csv` gains a `control_<scheme>` column with several controls.
+- New loader errors: several controls without `control_scheme`, an unknown scheme, a `control_reference` that is not a control, and control settings on field data.
+- MATLAB now also rejects a constant control channel.
 - Field data: mark one sensor `role=reference` in `channels.csv` instead of a `control`. Shapes are referenced to that sensor (mm per g at the reference), only the Absolute view is offered (Relative and Elastic are disabled in the viewer and left out of the exports), and peaks are picked from the summed response ASD. Shaker tests with `role=control` are unchanged. Python and MATLAB; new shared case `parity-box-field`.
 - `ods_results.npz` / `.mat` gain `reference_role` (`control` or `reference`) and `reference_channel`.
 - New loader errors: both a control and a reference, more than one reference, or `excitation_axis` set without a control.

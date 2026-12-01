@@ -122,7 +122,7 @@ uv run ods synth --format csv --duration 20 --out data/example_csv
 ### Step 3: Describe the geometry
 
 - **geometry.csv**: one row per node, in any consistent length unit. Add `base=1` rows for points on the shaker table or fixture. They aren't measured, but they're drawn, and in Absolute view they move with the table.
-- **channels.csv**: one row per channel name in the time file. `direction` is the sensor's positive axis in **global** coordinates: `+X`, `-Z`, or a vector like `0.707 0.707 0` for a skewed mount. Mark exactly one channel `role=control` (the table accelerometer). For field data with no shaker, mark one sensor on the structure `role=reference` instead, and leave `excitation_axis` out of `test.json`.
+- **channels.csv**: one row per channel name in the time file. `direction` is the sensor's positive axis in **global** coordinates: `+X`, `-Z`, or a vector like `0.707 0.707 0` for a skewed mount. Mark the table accelerometer `role=control`. If the controller used several control accelerometers, mark each of them `control` and set `control_scheme` (`"average"` or `"max"`, as set in the controller) in `test.json`; optionally name the one that sets the phase with `control_reference` (default: the first). See [method.md](method.md#7-several-control-channels). For field data with no shaker, mark one sensor on the structure `role=reference` instead, and leave `excitation_axis` out of `test.json`.
 - **lines.csv**: pairs of nodes to connect in the wireframe. Optional, but without it you only see dots.
 
 Common pitfalls:
@@ -153,7 +153,7 @@ The default is 0.625 Hz resolution with a Hann window and 50 % overlap. Check th
 | `ods_peaks.csv` | One row per (peak, channel): frequency, MPC, absolute / relative / elastic magnitude and phase, displacement in mm per g, coherence. Best for tables in a report. Field data has no relative / elastic columns; its displacement column is `disp_mm_per_g_ref` (absolute, per g at the reference), and the reference has a row too |
 | `transmissibility.csv` | `f_hz`, then `<ch>_mag` and `<ch>_phase_deg` for every channel |
 | `coherence.csv` | Coherence of every channel with the control (field data: with the reference) |
-| `asd.csv` | ASD of every channel (units²/Hz), including the control or reference |
+| `asd.csv` | ASD of every channel (units²/Hz), including the control or reference. With several controls, a last column `control_<scheme>_<units²/Hz>` holds the combined control spectrum the controller held to the profile |
 | `ods_results.npz` | Everything as arrays, for further work in Python (keys listed below) |
 
 ```python
@@ -164,6 +164,8 @@ r["peak_f"], r["peak_shapes_mm_per_unit"], r["peak_shapes_elastic_mm_per_unit"]
 r["channels"], r["channel_nodes"], r["channel_dirs"], r["rigid_R"]
 r["reference_role"], r["reference_channel"]   # "control" or "reference", and its column (0-based; 1-based in MATLAB's .mat)
 ```
+
+With a control, the npz also has `control_channels`, `control_scheme` (`"single"` with one control and no scheme set), `Gctrl` (the combined control ASD, units²/Hz) and `ctrl_scale` (s, the per-bin scale applied to T; all ones with one control).
 
 Field data leaves out `T_rel`, `T_elastic`, `disp_elastic_mm_per_unit`, `peak_shapes_elastic_mm_per_unit` and `rigid_R`.
 
@@ -192,7 +194,8 @@ A synthetic test can be adjusted too: `uv run ods synth --axis X --duration 120 
 | Symptom | Likely cause, and the fix |
 |---|---|
 | `Channels in time data but not in channels.csv` | Names must match exactly, including case and spaces |
-| `Need exactly one channel with role=control ... or role=reference` | Mark one row `control` (shaker test) or one row `reference` (field data); every other row `response` (or leave it blank) |
+| `Need one or more channels with role=control ... or exactly one with role=reference` | Mark the control row(s) `control` (shaker test) or one row `reference` (field data); every other row `response` (or leave it blank) |
+| `N channels have role=control: set control_scheme` | Add `"control_scheme": "average"` or `"max"` to `test.json`, matching the controller setup |
 | `excitation_axis applies only to a shaker test` | Field data has no input axis: remove `excitation_axis` from `test.json` |
 | `Record ... shorter than nfft` | Record too short for the requested `--df`. Use a coarser `--df` or a longer record |
 | `Sample rate unknown` | Add `"fs"` to `test.json`, or a `time` column to the CSV |

@@ -9,7 +9,7 @@ import numpy as np
 
 from .io import TestData
 from .shapes import Peak, accel_to_displacement, find_peaks, relative_transmissibility, rigid_body_projector
-from .spectra import Spectra, compute_spectra, nfft_for_resolution
+from .spectra import Spectra, combine_controls, compute_spectra, nfft_for_resolution
 
 
 @dataclass
@@ -26,6 +26,10 @@ class Results:
     rigid_R: np.ndarray | None  # (nresp, nresp) rigid-body removal projector over response channels
     peaks: list[Peak]
     band: tuple[float, float]
+    # Shaker test only (None for field data): the combined control ASD in table units (units^2/Hz)
+    # and the real per-bin scale s = sqrt((G_pp / g_p^2) / G_ctrl) applied to T (1 for one control).
+    G_ctrl: np.ndarray | None = None
+    ctrl_scale: np.ndarray | None = None
 
 
 def run(
@@ -36,9 +40,10 @@ def run(
     min_coh: float = 0.5,
 ) -> Results:
     ref = test.reference
-    if not np.std(test.data[:, ref]) > 0:  # also catches NaN
-        role = "Control" if test.has_control else "Reference"
-        raise ValueError(f"{role} channel {test.channel_names[ref]!r} is constant (or not finite): no reference signal")
+    for c in test.controls if test.has_control else [ref]:
+        if not np.std(test.data[:, c]) > 0:  # also catches NaN
+            role = "Control" if test.has_control else "Reference"
+            raise ValueError(f"{role} channel {test.channel_names[c]!r} is constant (or not finite): no reference signal")
     if not df > 0:
         raise ValueError(f"df must be a positive frequency resolution (Hz), got {df!r}")
     nfft = nfft_for_resolution(test.fs, df)
@@ -56,16 +61,34 @@ def run(
     # H1 is referenced to what the control reads, (d_ctrl . e) * table acceleration. Rescale so
     # T is per unit table acceleration along e; otherwise an inverted (-Z) or skewed control
     # breaks the relative view and the base-node motion.
-    gain = float(test.channel_dirs[test.control] @ test.excitation_axis)
-    if abs(gain) < 0.5:
-        raise ValueError(
-            f"Control direction is {np.degrees(np.arccos(min(1.0, abs(gain)))):.0f} deg from the excitation "
-            "axis; check its direction in channels.csv and excitation_axis in test.json"
-        )
+    gains = test.channel_dirs[test.controls] @ test.excitation_axis
+    for c, g in zip(test.controls, gains):
+        if abs(g) < 0.5:
+            name = f"Control {test.channel_names[c]!r}" if test.controls.size > 1 else "Control"
+            raise ValueError(
+                f"{name} direction is {np.degrees(np.arccos(min(1.0, abs(g)))):.0f} deg from the excitation "
+                "axis; check its direction in channels.csv and excitation_axis in test.json"
+            )
+    gain = float(gains[list(test.controls).index(test.control)])
     # b = gain * a_table, so H1 against b is T_true / gain: multiply to get T per unit a_table.
     sp.T = sp.T * gain
-    T_rel = relative_transmissibility(sp.T, test.channel_dirs, test.excitation_axis)
-    T_rel[:, test.control] = 0.0  # the control is the reference: zero relative motion by definition
+    # Several controls: the phase stays referenced to control p, but the magnitude is rescaled
+    # per bin to the control ASD the controller held to the profile (average or max of the
+    # controls), so |T| reads "per unit of controlled level". s is real, so phase is untouched;
+    # one control gives s = 1 exactly.
+    G_ctrl = combine_controls(sp.Gxx, test.controls, gains, test.control_scheme)
+    T_table = sp.T  # per unit table acceleration (at control p), before the controller's scaling
+    if test.controls.size > 1:
+        G_p = sp.Gxx[:, test.control] / gain**2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = np.sqrt(G_p / G_ctrl)
+        s = np.where(np.isfinite(s) & (G_ctrl > 0), s, 1.0)
+        sp.T = sp.T * s[:, None]
+    else:
+        s = np.ones_like(sp.f)
+    # The table moves rigidly by s (per unit controlled level) along e, so subtract s * (d.e).
+    T_rel = relative_transmissibility(sp.T, test.channel_dirs, test.excitation_axis, s if test.controls.size > 1 else None)
+    T_rel[:, test.control] = 0.0  # the phase reference: zero relative motion by definition
     disp = accel_to_displacement(T_rel, sp.f, test.units)
 
     node_pos = dict(zip(test.node_ids.tolist(), test.node_xyz))
@@ -75,8 +98,12 @@ def run(
     T_el[:, resp] = T_rel[:, resp] @ R.T  # table motion is rigid too, so T or T_rel give the same result
     disp_el = accel_to_displacement(T_el, sp.f, test.units)
 
-    peaks = find_peaks(sp.f, sp.T[:, resp], sp.coh[:, resp], band, prominence_db, min_coh)
-    return Results(test, sp, T_rel, T_el, disp, disp_el, R, peaks, band)
+    # Peaks come from T per unit table motion: s(f) follows the control spectra, not the unit.
+    # Under max control a fixture resonance dips s, which flattens a real mode on its flank
+    # (parity-multi at df 2 Hz loses the 224 Hz mode if peaks are picked from the scaled T).
+    # s is one real number per bin, so MPC and the |T|^2-weighted coherence are unaffected.
+    peaks = find_peaks(sp.f, T_table[:, resp], sp.coh[:, resp], band, prominence_db, min_coh)
+    return Results(test, sp, T_rel, T_el, disp, disp_el, R, peaks, band, G_ctrl, s)
 
 
 def csv_cell(text: str) -> str:
@@ -110,6 +137,10 @@ def export(res: Results, out_dir: Path) -> list[Path]:
             disp_elastic_mm_per_unit=res.disp_el,
             rigid_R=res.rigid_R,
             peak_shapes_elastic_mm_per_unit=res.disp_el[pk_idx],
+            control_channels=t.controls,
+            control_scheme=t.control_scheme or "single",
+            Gctrl=res.G_ctrl,
+            ctrl_scale=res.ctrl_scale,
         )
         if t.has_control
         else {}
@@ -154,7 +185,11 @@ def export(res: Results, out_dir: Path) -> list[Path]:
     )
     _table(out_dir / "coherence.csv", ["f_hz"] + names, [f, sp.coh[keep]])
     unit2 = f"{t.units}^2/Hz"
-    _table(out_dir / "asd.csv", ["f_hz"] + [f"{n}_{unit2}" for n in names], [f, sp.Gxx[keep]])
+    asd_head, asd_cols = ["f_hz"] + [f"{n}_{unit2}" for n in names], [f, sp.Gxx[keep]]
+    if t.has_control and t.controls.size > 1:  # the combined control spectrum the controller held
+        asd_head.append(f"control_{t.control_scheme}_{unit2}")
+        asd_cols.append(res.G_ctrl[keep])
+    _table(out_dir / "asd.csv", asd_head, asd_cols)
 
     p = out_dir / "ods_peaks.csv"
     with open(p, "w", encoding="utf-8") as fh:

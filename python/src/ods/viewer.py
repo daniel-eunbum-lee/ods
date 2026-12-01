@@ -52,7 +52,10 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
     idx_map[keep] = np.arange(int(keep.sum()))
 
     proj = node_projectors(t.node_ids, t.channel_nodes, t.channel_dirs, t.responses)
-    if t.has_control:
+    multi = t.has_control and t.controls.size > 1
+    if multi:  # rms of the combined control spectrum the controller held to the profile
+        grms = float(np.sqrt(np.sum(res.G_ctrl[1:]) * (sp.f[1] - sp.f[0])))
+    elif t.has_control:
         # The control reads g = d_ctrl . e of the table, so its rms is |g| x the table rms. run()
         # rejects |g| < 0.5; the guard only protects hand-built results from dividing by ~0.
         grms = float(np.std(t.data[:, t.control]) / max(abs(t.channel_dirs[t.control] @ t.excitation_axis), 0.5))
@@ -70,6 +73,8 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             "band": list(res.band),
             "control": int(t.control) if t.has_control else -1,  # -1: field data, Absolute view only
             "reference": int(t.reference),
+            "controls": t.controls.tolist(),
+            "scheme": (t.control_scheme or "single") if t.has_control else "none",
             "grms": grms,
         },
         "f": _rounded(sp.f[keep], 7),
@@ -94,6 +99,8 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             if idx_map[p.index] >= 0
         ],
     }
+    if multi:  # table motion per unit of controlled level, for the relative view and base nodes
+        data["scale"] = _rounded(res.ctrl_scale[keep], 6)
     if not t.has_control:  # field data: peaks come from the response ASDs, so plot those
         data["asd"] = [_rounded(sp.Gxx[keep, c]) for c in range(sp.Gxx.shape[1])]
     # read_text turns any CRLF into LF and newline="\n" keeps it that way on Windows: the page's

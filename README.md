@@ -16,6 +16,7 @@
 
 What it does:
 - **Transmissibility-based ODS.** It uses the H1 estimate against the control accelerometer, so the shaped test profile drops out and every channel gets magnitude *and* phase, plus coherence to tell you how far to trust it.
+- **Several control channels.** Tests controlled from the average or the max of several accelerometers are supported: mark each one `role=control` and set `control_scheme`. One control sets the phase, and the magnitudes are per g of the controlled level.
 - **Field data too.** Without a shaker, mark one sensor `role=reference` instead of a control. Shapes are then referenced to that sensor and only the Absolute view is available, since the relative and elastic views need the table motion.
 - **Three views of the motion:**
   - **Absolute**: what the accelerometers measured.
@@ -63,7 +64,7 @@ my_test_z/
   test.json      {"fs": 5120, "units": "g", "excitation_axis": "Z", "time_file": "time.csv"}
   time.csv       time,CTRL,A1Z,A2Z,...
   geometry.csv   node,x,y,z,base
-  channels.csv   channel,node,direction,role      (one role=control; field data: one role=reference)
+  channels.csv   channel,node,direction,role      (role=control, one or more; field data: one role=reference)
   lines.csv      node_a,node_b                    (optional wireframe)
 ```
 
