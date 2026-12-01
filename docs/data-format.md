@@ -24,7 +24,7 @@ CSV headers are case-insensitive, and surrounding spaces are trimmed.
 |---|---|---|
 | `fs` | `fs` inside the MAT/NPZ, or from the CSV `time` column ((N−1)/time span) | Sample rate in Hz. If given here it always wins over the time file |
 | `units` | `"g"` | Acceleration units. `"g"` is converted with g₀ = 9.80665 m/s² for displacement; anything else is treated as m/s² |
-| `excitation_axis` | the control channel's direction | `"X"`, `"Y"` or `"Z"` (optionally signed, e.g. `"-Z"`), in global axes. Set it whenever the control isn't mounted along a global axis, so a tilted control is corrected (see [method.md](method.md#2-three-views-of-the-motion)). Any other value is an error |
+| `excitation_axis` | the control channel's direction | `"X"`, `"Y"` or `"Z"` (optionally signed, e.g. `"-Z"`), in global axes. Set it whenever the control isn't mounted along a global axis, so a tilted control is corrected (see [method.md](method.md#2-three-views-of-the-motion)). Any other value is an error. Field data (`role=reference`) has no table and no input axis: leave it out or set it to `null` |
 | `time_file` | first of `time.npz`, `time.mat`, `time.csv` that exists (MATLAB: `time.mat`, `time.csv`) | A relative path inside the test folder, subfolders allowed (`raw/run3.csv`), ending in `.npz` (Python only), `.mat` or `.csv`. Absolute paths, network (UNC) paths, `..`, Windows device names (`NUL`, `CON`, `COM1`, …) and (Python) links that lead outside the folder are rejected, because a test folder may come from someone else |
 
 ## Time histories
@@ -68,7 +68,7 @@ node,x,y,z,base
 |---|---|
 | `node` | Integer id |
 | `x, y, z` | Global coordinates, finite numbers. Any length unit works as long as it's consistent; it only affects the drawing and the rigid-body fit |
-| `base` | Optional. `1` marks a shaker-table or fixture point. These are not measured: they are drawn at rest in Relative/Elastic views and moving with the table in Absolute view |
+| `base` | Optional. `1` marks a shaker-table or fixture point. These are not measured: they are drawn at rest in Relative/Elastic views and moving with the table in Absolute view. With field data (no control) there is no table: a base node is drawn from its own sensors like any other node, and one without sensors is shown as unmeasured |
 
 ## `channels.csv`
 
@@ -85,7 +85,9 @@ A3S,3,0.707 0 0.707,response
 | `channel` | Must match the time-file column name exactly |
 | `node` | A node from `geometry.csv` |
 | `direction` | The sensor's positive axis in global coordinates: `+X`, `-Y`, `Z`, … or three components `dx dy dz` (normalized automatically) |
-| `role` | `control` for exactly one channel (the input reference); `response` or blank for the rest |
+| `role` | One channel is the reference every other channel is measured against. **Shaker test:** `control` on the table accelerometer; Absolute, Relative and Elastic views. **Field data** (no table input measured): `reference` on one sensor on the structure, ideally one that moves in every mode of interest; Absolute view only, and the reference is part of the shape. Not both, and not more than one of either. `response` or blank for the rest |
+
+For field data there is no table row (if a table channel was recorded, remove it from the time file too, or list it as `response`), and one structural sensor is marked instead, for example `A5Z,5,+Z,reference`.
 
 Nodes can have 1, 2 or 3 (or more) sensors. Node motion is solved per node by least squares from its sensors. Directions with no sensor are shown as zero motion.
 
@@ -105,13 +107,15 @@ These are display-only edges. Lines can include `base` nodes, for example to dra
 |---|---|
 | `Channels in time data but not in channels.csv: [...]` | Name mismatch |
 | `channels.csv references nodes missing from geometry.csv` | Node id typo |
-| `Need exactly one channel with role=control` | Zero or several control rows |
+| `Need exactly one channel with role=control (shaker test) or role=reference (field data)` | No control or reference row, or several of one kind |
+| `channels.csv has both role=control and role=reference` | Use `control` for a shaker test or `reference` for field data, not both |
+| `excitation_axis applies only to a shaker test` | `excitation_axis` is set with a `reference` and no `control`. Remove it or set it to `null` |
 | `Bad direction '...'` | Not `±X/Y/Z` and not three numbers |
 | `Sample rate unknown` | No `fs` anywhere and no `time` column (or a `time` column that does not increase) |
 | `Sample rate fs must be a positive number` / `must be a number` | (Python) `fs` is zero, negative, not finite or not a number |
 | `N channel names but data has shape ...` | (Python) The time file has a different number of columns than channel names, or no samples |
 | `NaN or infinite samples in channel(s) [...]` | (Python) A time record contains NaN or inf; the named channels need fixing or trimming |
-| `Control channel '...' is constant` | (Python) The control channel is flat (for example unplugged), so there is no reference signal |
+| `Control channel '...' is constant` / `Reference channel '...' is constant` | (Python) The control or reference channel is flat (for example unplugged), so there is no reference signal |
 | `df must be a positive frequency resolution` | (Python) `--df` is zero, negative or NaN |
 | `Test folder not found` | (Python) The folder path is wrong |
 | `excitation_axis must be X, Y or Z (optionally signed)` | `excitation_axis` in `test.json` is something else (e.g. `"vertical"` or a number). Use `null` or leave it out to take the control's direction |

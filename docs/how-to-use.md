@@ -90,13 +90,15 @@ You can also open a demo viewer without running anything. Download it and open i
 - **Relative to table**: motion relative to the fixture. Use it for isolator and rigid-body modes (bounce, rock, sway). Above the isolation frequency an isolated unit is nearly still, so this view mostly shows the table moving under it.
 - **Elastic only**: the least-squares rigid-body motion (3 translations + 3 rotations) is removed, leaving deformation only. Use it for panel, bracket and other structural modes.
 
+With field data (a `reference` channel, no `control`) only **Absolute** is available; Relative and Elastic are greyed out because they need the table motion. The spectrum then shows the response ASDs (the peaks are picked from them), coherence is with the reference, and displacements are per g at the reference sensor. `base` nodes have no table to move with, so they are drawn from their own sensors, if any. See [method.md](method.md#6-field-data-a-reference-channel-instead-of-a-control).
+
 **MPC** (modal phase collinearity) is close to 1 when every point moves exactly in or out of phase, i.e. a standing wave. Low MPC looks like a travelling wave. It means closely spaced modes are mixing at that frequency, or the damping is non-proportional. See [method.md](method.md#mpc-and-mac).
 
 ## 4. Process your own test
 
 ### Step 1: Export one run per test axis
 
-All channels, including the control accelerometer, must come from **one synchronized recording**. Phase between channels is the whole point. X, Y and Z runs are separate tests, so process each one separately.
+All channels, including the control accelerometer (or the reference, for field data), must come from **one synchronized recording**. Phase between channels is the whole point. X, Y and Z runs are separate tests, so process each one separately.
 
 Export the time histories to CSV (one column per channel, optional `time` column first), MAT or NPZ. Units are usually g. If your data is in m/s², set `"units": "m/s^2"`.
 
@@ -107,7 +109,7 @@ my_test_z/
   test.json      sample rate, units, excitation axis
   time.csv       the time histories
   geometry.csv   node coordinates
-  channels.csv   which node and direction each channel measures, and which channel is the control
+  channels.csv   which node and direction each channel measures, and which channel is the control (or reference)
   lines.csv      (optional) wireframe for display
 ```
 
@@ -120,7 +122,7 @@ uv run ods synth --format csv --duration 20 --out data/example_csv
 ### Step 3: Describe the geometry
 
 - **geometry.csv**: one row per node, in any consistent length unit. Add `base=1` rows for points on the shaker table or fixture. They aren't measured, but they're drawn, and in Absolute view they move with the table.
-- **channels.csv**: one row per channel name in the time file. `direction` is the sensor's positive axis in **global** coordinates: `+X`, `-Z`, or a vector like `0.707 0.707 0` for a skewed mount. Mark exactly one channel `role=control`.
+- **channels.csv**: one row per channel name in the time file. `direction` is the sensor's positive axis in **global** coordinates: `+X`, `-Z`, or a vector like `0.707 0.707 0` for a skewed mount. Mark exactly one channel `role=control` (the table accelerometer). For field data with no shaker, mark one sensor on the structure `role=reference` instead, and leave `excitation_axis` out of `test.json`.
 - **lines.csv**: pairs of nodes to connect in the wireframe. Optional, but without it you only see dots.
 
 Common pitfalls:
@@ -148,10 +150,10 @@ The default is 0.625 Hz resolution with a Hann window and 50 % overlap. Check th
 | File | Contents |
 |---|---|
 | `ods_viewer.html` | The interactive viewer: a single file with no dependencies, easy to share |
-| `ods_peaks.csv` | One row per (peak, channel): frequency, MPC, absolute / relative / elastic magnitude and phase, displacement in mm per g, coherence. Best for tables in a report |
+| `ods_peaks.csv` | One row per (peak, channel): frequency, MPC, absolute / relative / elastic magnitude and phase, displacement in mm per g, coherence. Best for tables in a report. Field data has no relative / elastic columns; its displacement column is `disp_mm_per_g_ref` (absolute, per g at the reference), and the reference has a row too |
 | `transmissibility.csv` | `f_hz`, then `<ch>_mag` and `<ch>_phase_deg` for every channel |
-| `coherence.csv` | Coherence of every channel with the control |
-| `asd.csv` | ASD of every channel (units²/Hz), including the control |
+| `coherence.csv` | Coherence of every channel with the control (field data: with the reference) |
+| `asd.csv` | ASD of every channel (units²/Hz), including the control or reference |
 | `ods_results.npz` | Everything as arrays, for further work in Python (keys listed below) |
 
 ```python
@@ -160,11 +162,14 @@ r = np.load("outputs/ods_results.npz")
 r["f"], r["T"], r["T_rel"], r["T_elastic"], r["coherence"], r["Gxx"], r["Gbb"]
 r["peak_f"], r["peak_shapes_mm_per_unit"], r["peak_shapes_elastic_mm_per_unit"]
 r["channels"], r["channel_nodes"], r["channel_dirs"], r["rigid_R"]
+r["reference_role"], r["reference_channel"]   # "control" or "reference", and its column (0-based; 1-based in MATLAB's .mat)
 ```
+
+Field data leaves out `T_rel`, `T_elastic`, `disp_elastic_mm_per_unit`, `peak_shapes_elastic_mm_per_unit` and `rigid_R`.
 
 The CSV files are UTF-8. Text taken from your input (channel names, units) is written so a spreadsheet shows it as text: a name starting with `=`, `+`, `-` or `@` gets a leading `'` (otherwise Excel would run it as a formula), and a name containing a comma or quote is quoted. The viewer escapes the same text and only runs its own script (it carries a Content-Security-Policy), so a test folder from someone else can't put markup or script in it.
 
-Displacements are **per unit of table acceleration**, e.g. mm per g. To estimate the actual response amplitude at a peak, multiply by the input level at that frequency.
+Displacements are **per unit of table acceleration**, e.g. mm per g (field data: per unit of acceleration at the reference sensor). To estimate the actual response amplitude at a peak, multiply by the input level at that frequency.
 
 ## 6. Tuning options
 
@@ -187,7 +192,8 @@ A synthetic test can be adjusted too: `uv run ods synth --axis X --duration 120 
 | Symptom | Likely cause, and the fix |
 |---|---|
 | `Channels in time data but not in channels.csv` | Names must match exactly, including case and spaces |
-| `Need exactly one channel with role=control` | Mark one row `control`; every other row `response` (or leave it blank) |
+| `Need exactly one channel with role=control ... or role=reference` | Mark one row `control` (shaker test) or one row `reference` (field data); every other row `response` (or leave it blank) |
+| `excitation_axis applies only to a shaker test` | Field data has no input axis: remove `excitation_axis` from `test.json` |
 | `Record ... shorter than nfft` | Record too short for the requested `--df`. Use a coarser `--df` or a longer record |
 | `Sample rate unknown` | Add `"fs"` to `test.json`, or a `time` column to the CSV |
 | No peaks found | Check the band, then lower `--prominence` or `--min-coh`, and look at the coherence plot |

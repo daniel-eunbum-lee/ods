@@ -4,8 +4,15 @@ function [U, nodeIds, measured] = nodeShapes(res, k, mode)
 %     mode     : 'abs' (as measured), 'rel' (relative to table), 'el' (rigid body removed)
 %     U        : nn x 3 complex; animate real(U * exp(1i*phi))
 %     measured : nn x 1 logical; unmeasured, non-base nodes are returned as zero
-%   Base (table) nodes move with the table in 'abs' and are at rest otherwise.
+%   Base (table) nodes move with the table in 'abs' and are at rest otherwise. Field data (no
+%   control, a role=reference channel) has only 'abs'; base nodes are drawn from their own
+%   sensors there (no table motion is known), and unmeasured ones are marked unmeasured.
     t = res.test;
+    hasControl = ~isempty(t.control);
+    if ~hasControl && ~strcmp(mode, 'abs')
+        error('ods:nodeShapes', ['The %s view needs a role=control (shaker table) channel; ' ...
+            'this test has a reference channel only, so use ''abs'''], mode);
+    end
     switch mode
         case 'abs', V = res.sp.T(k, :);
         case 'rel', V = res.Trel(k, :);
@@ -21,7 +28,7 @@ function [U, nodeIds, measured] = nodeShapes(res, k, mode)
     U = zeros(nn, 3);
     measured = false(nn, 1);
     for i = 1:nn
-        if t.nodeIsBase(i)
+        if t.nodeIsBase(i) && hasControl   % field data: a base node is drawn from its own sensors
             measured(i) = true;
             if strcmp(mode, 'abs')
                 U(i, :) = t.excitation * sc;

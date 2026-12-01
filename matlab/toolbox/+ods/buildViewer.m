@@ -14,11 +14,21 @@ function outPath = buildViewer(res, outPath, title)
     nch = numel(t.channelNames);
 
     if strcmpi(t.units, 'g'), toSi = ods.G0(); else, toSi = 1; end
+    if ~isfield(t, 'reference'), t.reference = t.control; end   % hand-built struct
+    if isempty(t.control)
+        % Field data: control -1 tells the page to offer the Absolute view only.
+        ctrl0 = -1;
+        grms = std(t.data(:, t.reference), 1);   % rms at the reference sensor
+        excitation = zeros(1, 0);
+    else
+        ctrl0 = t.control - 1;
+        grms = std(t.data(:, t.control), 1) / max(abs(t.channelDirs(t.control, :) * t.excitation(:)), 0.5);   % table rms
+        excitation = t.excitation;
+    end
     meta = sprintf(['{"title":%s,"fs":%s,"df":%s,"n_avg":%d,"units":%s,"to_si":%s,' ...
-        '"excitation":%s,"band":%s,"control":%d,"grms":%s}'], ...
+        '"excitation":%s,"band":%s,"control":%d,"reference":%d,"grms":%s}'], ...
         jstr(title), num(t.fs), num(sp.f(2) - sp.f(1)), sp.nAvg, jstr(t.units), num(toSi), ...
-        arr(t.excitation, '%.6g'), arr(res.band, '%.6g'), t.control - 1, ...
-        num(std(t.data(:, t.control), 1) / max(abs(t.channelDirs(t.control, :) * t.excitation(:)), 0.5)));   % table rms
+        arr(excitation, '%.6g'), arr(res.band, '%.6g'), ctrl0, t.reference - 1, num(grms));
 
     chParts = cell(1, nch);
     for c = 1:nch
@@ -64,7 +74,11 @@ function outPath = buildViewer(res, outPath, title)
         ',"resp":' arr(t.responses - 1, '%d'), ...
         ',"rigidR":' mat(round(res.rigidR * 1e8) / 1e8, '%.8g'), ...
         ',"proj":{' strjoin(projParts, ',') '}', ...
-        ',"peaks":[' strjoin(pkParts, ',') ']}'];
+        ',"peaks":[' strjoin(pkParts, ',') ']'];
+    if isempty(t.control)   % field data: peaks come from the response ASDs, so plot those
+        json = [json ',"asd":' mat(sp.Gxx(keep, :).', '%.5g')];
+    end
+    json = [json '}'];
     % Escape every < (not only </): "<!--<script" in a name would otherwise switch the HTML parser
     % into a state where the page's own </script> no longer ends the data block. \u003c etc. are
     % plain JSON escapes, so JSON.parse returns the original text. (Same as Python's embed_json.)
@@ -96,6 +110,8 @@ function s = arr(v, fmt)
     v(~isfinite(v)) = 0;
     if isempty(v)
         s = '[]';
+    elseif numel(v) == 1   % sprintf(',%d', []) gives ',' -> "[x,]", invalid JSON
+        s = ['[' sprintf(fmt, v) ']'];
     else
         s = ['[' sprintf(fmt, v(1)) sprintf([',' fmt], v(2:end)) ']'];
     end

@@ -45,12 +45,19 @@ def embed_json(data: dict) -> str:
 
 
 def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Path:
+    """Write the viewer page. Without a control (field data) only the Absolute view is offered."""
     t, sp = res.test, res.spectra
     keep = (sp.f >= res.band[0] * 0.8) & (sp.f <= res.band[1])
     idx_map = -np.ones(sp.f.size, dtype=int)
     idx_map[keep] = np.arange(int(keep.sum()))
 
     proj = node_projectors(t.node_ids, t.channel_nodes, t.channel_dirs, t.responses)
+    if t.has_control:
+        # The control reads g = d_ctrl . e of the table, so its rms is |g| x the table rms. run()
+        # rejects |g| < 0.5; the guard only protects hand-built results from dividing by ~0.
+        grms = float(np.std(t.data[:, t.control]) / max(abs(t.channel_dirs[t.control] @ t.excitation_axis), 0.5))
+    else:
+        grms = float(np.std(t.data[:, t.reference]))  # field data: rms at the reference sensor
     data = {
         "meta": {
             "title": title,
@@ -59,12 +66,11 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             "n_avg": sp.n_avg,
             "units": t.units,
             "to_si": G0 if t.units.lower() == "g" else 1.0,
-            "excitation": t.excitation_axis.tolist(),
+            "excitation": t.excitation_axis.tolist() if t.has_control else [],
             "band": list(res.band),
-            "control": int(t.control),
-            # The control reads g = d_ctrl . e of the table, so its rms is |g| x the table rms. run()
-            # rejects |g| < 0.5; the guard only protects hand-built results from dividing by ~0.
-            "grms": float(np.std(t.data[:, t.control]) / max(abs(t.channel_dirs[t.control] @ t.excitation_axis), 0.5)),
+            "control": int(t.control) if t.has_control else -1,  # -1: field data, Absolute view only
+            "reference": int(t.reference),
+            "grms": grms,
         },
         "f": _rounded(sp.f[keep], 7),
         "ch": [
@@ -80,7 +86,7 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
         ],
         "lines": [[int(a), int(b)] for a, b in t.lines],
         "resp": t.responses.tolist(),
-        "rigidR": np.round(res.rigid_R, 8).tolist(),
+        "rigidR": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
         "proj": {str(nid): {"idx": idx.tolist(), "P": np.round(P, 8).tolist()} for nid, (idx, P) in proj.items()},
         "peaks": [
             {"i": int(idx_map[p.index]), "f": p.f, "db": p.indicator_db, "coh": p.coh}
@@ -88,6 +94,8 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             if idx_map[p.index] >= 0
         ],
     }
+    if not t.has_control:  # field data: peaks come from the response ASDs, so plot those
+        data["asd"] = [_rounded(sp.Gxx[keep, c]) for c in range(sp.Gxx.shape[1])]
     # read_text turns any CRLF into LF and newline="\n" keeps it that way on Windows: the page's
     # Content-Security-Policy allows its script by a hash of the exact (LF) script text.
     html = _TEMPLATE.read_text(encoding="utf-8").replace("/*__ODS_DATA__*/", embed_json(data))

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-usK3BYPG0yrsPFwvNmVFx78vI9O6gWwcD3MUDWk3rfQ='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ur+BRzbuaqNxBijJEUHH842Fq9PZfNVl5VGpthxd+Lg='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -68,6 +68,7 @@ button {
   border: 1px solid var(--border); border-radius: 7px; padding: 4px 10px; cursor: pointer;
 }
 button.on { background: var(--accent-bg); }
+button:disabled { color: var(--text-muted); cursor: not-allowed; }
 label.ctl { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 13px; }
 input[type=range] { width: 110px; }
 #view3d { width: 100%; height: 460px; display: block; cursor: grab; touch-action: none; }
@@ -142,14 +143,14 @@ tbody tr { cursor: pointer; }
       <span>mean coherence = <b id="rCoh"></b></span>
       <span class="legend3d">|u| small <span class="bar"></span> large</span>
     </div>
-    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of table input, exaggerated for display. ← / → step one frequency bin, space pauses.</div>
+    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses.</div>
   </section>
 
   <aside class="card">
     <h2>Peaks</h2>
     <div class="peaks" id="peaks"></div>
-    <div class="hint">Picked from the channel-norm of the absolute transmissibility; γ² is the |T|²-weighted coherence at the peak. In the readout, MPC near 1 means a standing (real) shape; low MPC means closely spaced modes or complex damping.</div>
-    <div class="hint">Views: <b>Relative</b> suits isolator / rigid-body modes. Above the isolation frequency the unit is nearly still, so Relative mostly shows the table moving underneath. Use <b>Elastic</b> there to see the deformation.</div>
+    <div class="hint"><span id="pickHint">Picked from the channel-norm of the absolute transmissibility; γ² is the |T|²-weighted coherence at the peak.</span> In the readout, MPC near 1 means a standing (real) shape; low MPC means closely spaced modes or complex damping.</div>
+    <div class="hint" id="viewHint">Views: <b>Relative</b> suits isolator / rigid-body modes. Above the isolation frequency the unit is nearly still, so Relative mostly shows the table moving underneath. Use <b>Elastic</b> there to see the deformation.</div>
   </aside>
 
   <section class="card plots">
@@ -159,7 +160,7 @@ tbody tr { cursor: pointer; }
     </div>
     <div class="plotwrap"><canvas id="spec"></canvas><canvas id="specOv" class="overlay"></canvas><div class="tip" id="specTip"></div></div>
     <div class="plothead" style="margin-top:8px">
-      <span class="title">Coherence with control accelerometer</span>
+      <span class="title" id="cohTitle">Coherence with control accelerometer</span>
       <span class="key"><span><i style="background:var(--series-1)"></i>Mean over channels</span><span><i style="background:var(--series-2)"></i>Minimum</span></span>
     </div>
     <div class="plotwrap"><canvas id="coh"></canvas><canvas id="cohOv" class="overlay"></canvas><div class="tip" id="cohTip"></div></div>
@@ -181,6 +182,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const NF = D.f.length, NCH = D.ch.length;
 const G0 = 9.80665;
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// A shaker test has a control (table) channel: absolute, relative and elastic views. Field data
+// has only a reference channel (control = -1): no table motion is known, so Absolute only.
+const HAS_CTRL = D.meta.control >= 0;
+const REF = HAS_CTRL ? D.meta.control : D.meta.reference;
 
 // ---------- state ----------
 const S = {
@@ -234,7 +239,9 @@ function nodeShapes(k, mode) {
   const sc = dispScale(k);
   const out = new Map();
   for (const n of D.nodes) {
-    if (n.base) {
+    // Base nodes move with the table (known only with a control). Field data has no table:
+    // a base node is then drawn from its own sensors, if any, like any other node.
+    if (n.base && HAS_CTRL) {
       const a = mode === "abs" ? sc : 0;
       out.set(n.id, { re: D.meta.excitation.map(e => e * a), im: [0, 0, 0], measured: true });
       continue;
@@ -259,11 +266,17 @@ function mpc(vals) {
   const l1 = tr / 2 + disc, l2 = tr / 2 - disc;
   return ((l1 - l2) / (l1 + l2)) ** 2;
 }
-const resp = D.ch.map((_, c) => c).filter(c => c !== D.meta.control);
-const meanCoh = D.f.map((_, k) => resp.reduce((s, c) => s + D.coh[c][k], 0) / resp.length);
-const minCoh = D.f.map((_, k) => Math.min(...resp.map(c => D.coh[c][k])));
+/** Channels in the shape (all but a control; a reference is part of the structure). */
+const resp = D.resp;
+/** Channels other than the reference: the reference's own coherence is 1 by definition. */
+const obs = D.ch.map((_, c) => c).filter(c => c !== REF);
+const meanCoh = D.f.map((_, k) => obs.reduce((s, c) => s + D.coh[c][k], 0) / obs.length);
+const minCoh = D.f.map((_, k) => Math.min(...obs.map(c => D.coh[c][k])));
+// Field data plots the response ASDs (what its peaks are picked from); T there is a ratio to
+// another response channel, whose peaks include dips of the reference.
 function chanDb(c, mode) {
   const out = new Float64Array(NF);
+  if (!HAS_CTRL) { for (let k = 0; k < NF; k++) out[k] = 10 * Math.log10(Math.max(D.asd[c][k], 1e-18)); return out; }
   for (let k = 0; k < NF; k++) { const [r, i] = chanT(k, c, mode); out[k] = 20 * Math.log10(Math.max(Math.hypot(r, i), 1e-9)); }
   return out;
 }
@@ -271,7 +284,8 @@ function normDb(mode) {
   const out = new Float64Array(NF);
   for (let k = 0; k < NF; k++) {
     let s = 0;
-    for (const c of resp) { const [r, i] = chanT(k, c, mode); s += r * r + i * i; }
+    if (!HAS_CTRL) for (const c of obs) s += D.asd[c][k];
+    else for (const c of resp) { const [r, i] = chanT(k, c, mode); s += r * r + i * i; }
     out[k] = 10 * Math.log10(Math.max(s, 1e-18));
   }
   return out;
@@ -375,7 +389,7 @@ function draw3d() {
     const A = pos.get(sg.a), B = pos.get(sg.b);
     const na = nodeById.get(sg.a), nb = nodeById.get(sg.b);
     const ua = shapes.get(sg.a), ub = shapes.get(sg.b);
-    const isBase = na.base && nb.base;
+    const isBase = na.base && nb.base && HAS_CTRL;
     ctx.strokeStyle = isBase ? css("--base") : (!ua.measured || !ub.measured) ? css("--text-muted") : ramp(shapeMax ? (ua.mag + ub.mag) / 2 / shapeMax : 0);
     ctx.lineWidth = isBase ? 1.5 : 2.5;
     ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
@@ -384,10 +398,11 @@ function draw3d() {
   const surf = css("--surface-1");
   for (const n of D.nodes) {
     const P = pos.get(n.id), u = shapes.get(n.id);
-    ctx.beginPath(); ctx.arc(P[0], P[1], n.base ? 2.5 : 4, 0, 2 * Math.PI);
-    ctx.fillStyle = n.base ? css("--base") : u.measured ? ramp(shapeMax ? u.mag / shapeMax : 0) : css("--text-muted");
+    const table = n.base && HAS_CTRL;  // field data has no table: base nodes are drawn as ordinary nodes
+    ctx.beginPath(); ctx.arc(P[0], P[1], table ? 2.5 : 4, 0, 2 * Math.PI);
+    ctx.fillStyle = table ? css("--base") : u.measured ? ramp(shapeMax ? u.mag / shapeMax : 0) : css("--text-muted");
     ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = surf; ctx.stroke();
-    if (S.labels && !n.base) {
+    if (S.labels && !table) {
       ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif";
       ctx.fillText(String(n.id), P[0] + 6, P[1] - 6);
     }
@@ -407,7 +422,7 @@ function drawTriad(ctx, w, h) {
   }
   const e = D.meta.excitation;
   ctx.fillStyle = css("--text-muted");
-  ctx.fillText("input: " + (e[0] ? "X" : e[1] ? "Y" : "Z"), 12, h - 8);
+  if (HAS_CTRL) ctx.fillText("input: " + (e[0] ? "X" : e[1] ? "Y" : "Z"), 12, h - 8);
 }
 
 // ---------- spectrum plots ----------
@@ -467,7 +482,8 @@ function drawSpec() {
   });
   ctx.textAlign = "left";
   const what = { abs: "Absolute transmissibility |T|", rel: "Relative transmissibility |T − d·e|", el: "Elastic transmissibility (rigid body removed)" }[S.mode];
-  document.getElementById("specTitle").textContent = what + ", dB re 1 " + D.meta.units + "/" + D.meta.units;
+  document.getElementById("specTitle").textContent = HAS_CTRL ? what + ", dB re 1 " + D.meta.units + "/" + D.meta.units
+    : "Response ASD (sum over non-reference channels), dB re 1 " + D.meta.units + "²/Hz";
 }
 let cohY = null;
 function drawCoh() {
@@ -524,7 +540,7 @@ function updateReadout() {
   document.getElementById("rF").textContent = fmtHz(D.f[S.k]);
   document.getElementById("rMax").textContent = fmtLen(shapeMax) + "/" + D.meta.units;
   document.getElementById("rMaxAt").textContent = shapeMaxAt != null ? "at node " + shapeMaxAt : "";
-  const vals = resp.map(c => chanT(S.k, c, S.mode));
+  const vals = obs.filter(c => resp.includes(c)).map(c => chanT(S.k, c, S.mode));  // as the peak table's MPC
   document.getElementById("rMpc").textContent = mpc(vals).toFixed(3);
   document.getElementById("rCoh").textContent = meanCoh[S.k].toFixed(3);
   updateTable();
@@ -541,7 +557,7 @@ function updateTable() {
     const [ar, ai] = chanT(S.k, c, "abs"), [vr, vi] = chanT(S.k, c, S.mode);
     const ph = Math.atan2(vi, vr) * 180 / Math.PI;
     const coh = D.coh[c][S.k];
-    return `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${c === D.meta.control ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
+    return `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${c === REF ? (HAS_CTRL ? " (control)" : " (reference)") : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
       `<td>${Math.hypot(ar, ai).toPrecision(3)}</td><td>${Math.hypot(vr, vi).toPrecision(3)}</td><td>${ph.toFixed(1)}</td>` +
       `<td>${(Math.hypot(vr, vi) * Math.abs(sc)).toPrecision(3)}</td><td class="${coh < 0.8 ? "lowcoh" : ""}">${coh.toFixed(3)}</td></tr>`;
   }).join("");
@@ -549,7 +565,7 @@ function updateTable() {
 document.getElementById("tbody").addEventListener("click", (e) => {
   const tr = e.target.closest("tr"); if (!tr) return;
   const c = +tr.dataset.c;
-  S.selCh = (S.selCh === c || c === D.meta.control) ? -1 : c;
+  S.selCh = (S.selCh === c || !resp.includes(c)) ? -1 : c;
   document.getElementById("keySel").style.display = S.selCh >= 0 ? "" : "none";
   document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.ch[S.selCh].name : "";
   updateTable(); drawSpec();
@@ -574,6 +590,17 @@ function setMode(mode) {
   ensureShapes(); drawSpec(); drawOverlays(); draw3d();
 }
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+if (!HAS_CTRL) {
+  document.querySelectorAll('[data-mode="rel"], [data-mode="el"]').forEach(b => {
+    b.disabled = true;
+    b.title = "Needs a role=control (shaker table) channel; this test has a reference channel only";
+  });
+  document.getElementById("viewHint").style.display = "none";
+  document.getElementById("perWhat").textContent = "acceleration at the reference sensor";
+  document.getElementById("cohTitle").textContent = "Coherence with the reference channel";
+  document.getElementById("pickHint").textContent =
+    "Picked from the summed ASD of the non-reference channels; γ² is the ASD-weighted coherence with the reference at the peak.";
+}
 const playBtn = document.getElementById("play");
 function togglePlay() { S.playing = !S.playing; playBtn.textContent = S.playing ? "Pause" : "Play"; }
 playBtn.onclick = togglePlay;
@@ -608,9 +635,10 @@ window.addEventListener("keydown", (e) => {
 
 // ---------- meta + loop ----------
 const m = D.meta;
-document.getElementById("meta").textContent =
-  `${m.title} · input ${m.grms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]} · ` +
-  `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.n_avg} averages) · ${NCH - 1} response channels`;
+document.getElementById("meta").textContent = (HAS_CTRL
+  ? `${m.title} · input ${m.grms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]} · `
+  : `${m.title} · reference ${D.ch[REF].name} ${m.grms.toFixed(2)} ${m.units} rms · `) +
+  `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.n_avg} averages) · ${resp.length} response channels`;
 
 function redrawAll() { cache = null; drawSpec(); drawCoh(); drawOverlays(); draw3d(); }
 window.addEventListener("resize", redrawAll);

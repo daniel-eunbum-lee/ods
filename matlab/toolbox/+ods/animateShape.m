@@ -1,10 +1,12 @@
 function animateShape(res, freq, mode, cycles)
 %ANIMATESHAPE Animate the deflection shape at one frequency in a MATLAB figure.
-%   ods.animateShape(res, freq)                 % nearest bin to freq (Hz), 'el' view
+%   ods.animateShape(res, freq)                 % nearest bin to freq (Hz), 'el' view ('abs' for field data)
 %   ods.animateShape(res, freq, mode, cycles)   % mode 'abs' | 'rel' | 'el'; cycles=Inf loops
 %   Close the figure to stop. Displacement is auto-scaled to ~12% of the model size; the
 %   title gives the true peak amplitude per unit of table input.
-    if nargin < 3 || isempty(mode), mode = 'el'; end
+    if nargin < 3 || isempty(mode)
+        if isempty(res.test.control), mode = 'abs'; else, mode = 'el'; end   % field data: abs only
+    end
     if nargin < 4 || isempty(cycles), cycles = Inf; end
     t = res.test;
     [~, k] = min(abs(res.sp.f - freq));
