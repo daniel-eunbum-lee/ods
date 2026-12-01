@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Adds field data (`role=reference`) and several control channels (`control_scheme` average / max).
 
 - Several control channels: mark each `role=control` and set `control_scheme` (`"average"` or `"max"`) in `test.json`, as the vibration controller combined them. One control (`control_reference`, default the first) sets the phase; |T| is scaled per bin to the combined control level, so it reads per g of controlled input. All three views are kept; peaks are picked before the scaling. Single-control results are unchanged. Python and MATLAB; new shared case `parity-box-multi`.
 - `ods_results.npz` / `.mat` gain `control_channels`, `control_scheme`, `Gctrl` (combined control ASD) and `ctrl_scale` (s); `asd.csv` gains a `control_<scheme>` column with several controls.
