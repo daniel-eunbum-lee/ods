@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Adds PNG and GIF export to both HTML viewers, and a time-domain demo.
+
+- **PNG** buttons on the 3D view and on each plot save that panel as shown, with a caption; **Save page PNG** saves the 3D view and the plots in one image. Images are at the screen's pixel density.
+- **GIF** saves an animated, looping GIF of the 3D shape: one cycle (36 frames) in the spectral viewer; in the transient viewer, the range set in **from** / **to** (one frame per displayed sample, at most 240). The encoder is part of the page: nothing is loaded and the Content-Security-Policy is unchanged.
+- MATLAB builds the same viewers, so `ods.process` and `ods.processTransient` pages have the buttons too.
+- New demo `docs/demo/ods_transient_viewer.html`: the box under the `ods synth --shock` half-sine.
+- SQA requirement R19; JS tests run in Node in CI (`python/tests/test_viewer_js.py`).
+
 ## 0.3.0
 
 Adds a time-domain ODS for shock and other transients.

@@ -65,6 +65,7 @@ You can also open a demo viewer without running anything. Download it and open i
 
 - [`docs/demo/ods_viewer.html`](demo/ods_viewer.html): the box-on-isolators test above.
 - [`docs/demo/ods_viewer_cantilever.html`](demo/ods_viewer_cantilever.html): the base-driven aluminium cantilever (200 × 25 × 3 mm, eight accelerometers along the beam) whose exact solution is the [benchmark](method.md#validation). The three peaks are at 61.6, 386.6 and 1082.5 Hz, against exact natural frequencies of 61.7, 386.6 and 1082.5 Hz.
+- [`docs/demo/ods_transient_viewer.html`](demo/ods_transient_viewer.html): the same box under an 11 ms, 20 g half-sine shock, in the time-domain viewer of [§7](#7-shock-and-other-transients-ods-transient).
 
 ## 3. Explore the viewer
 
@@ -82,6 +83,9 @@ You can also open a demo viewer without running anything. Download it and open i
 | Coherence plot | Mean and minimum coherence across response channels |
 | **Channel table** (collapsed) | Per-channel magnitude, phase, displacement and coherence at the selected frequency. Click a row to highlight that channel in the spectrum |
 | Keyboard | ← / → step one frequency bin; space pauses |
+| **PNG** (on the 3D view and on each plot) | Saves that panel as a PNG, as shown, with a caption: the test title, the view, and the readout or the plot title. Plots keep their cursor, peak marks and highlighted channel |
+| **Save page PNG** (top right) | One PNG of the 3D view and both plots, with the test summary line and the readout |
+| **GIF** | Records one cycle of the shape shown (36 frames, 25 frames per second, looping) with the current view, amplitude and camera, and saves it as an animated GIF. Controls are locked while it records; the button shows the progress |
 
 ![Spectrum and coherence](images/viewer-spectra.jpg)
 
@@ -207,6 +211,8 @@ It prints the largest-deflection instants ("events") and writes:
 | `transient_events.csv` | One row per (event, response channel): time, acceleration and displacement in every view |
 | `transient_time_histories.csv` | Event-view displacement (elastic, or absolute for field data) vs. time, decimated like the viewer |
 | `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_R`, `event_*`, and the settings used (`hp`, `lp`, `baseline`, `t0`, `t1`) |
+
+The [transient demo](demo/ods_transient_viewer.html) is this example, built with `--t0 0.05 --t1 0.6 --hp 10 --max-points 1500`. The viewer has the same **PNG** and **Save page PNG** buttons as the spectral one. **GIF** records the shape from the time in **from** to the time in **to** (the whole window by default), one displayed sample per frame at 25 frames per second, so a GIF is slow motion, and the caption gives t. Deflections keep the window's fixed scale. A range of more than 240 displayed samples is recorded at 1 in n samples, and the caption says so.
 
 | Option | Default | Use it when |
 |---|---|---|

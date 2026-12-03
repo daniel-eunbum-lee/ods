@@ -54,7 +54,7 @@ uv run ods synth
 uv run ods run data/synthetic
 ```
 
-Then open `outputs/ods_viewer.html` in a browser. To look before installing, download a demo viewer and open it locally: [box on isolators](docs/demo/ods_viewer.html) or the [cantilever beam benchmark](docs/demo/ods_viewer_cantilever.html).
+Then open `outputs/ods_viewer.html` in a browser. To look before installing, download a demo viewer and open it locally: [box on isolators](docs/demo/ods_viewer.html), the [cantilever beam benchmark](docs/demo/ods_viewer_cantilever.html) or the [box under a half-sine shock](docs/demo/ods_transient_viewer.html) (time-domain). The viewers save PNG screenshots and animated GIFs of the shapes.
 
 ## Your own test
 

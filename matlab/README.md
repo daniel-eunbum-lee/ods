@@ -1,6 +1,6 @@
 # ods for MATLAB
 
-This is the MATLAB version of the ODS tool. It reads the same test folders, writes the same CSVs, and builds the same interactive HTML viewer as the Python version. It also adds a native MATLAB animation.
+This is the MATLAB version of the ODS tool. It reads the same test folders, writes the same CSVs, and builds the same interactive HTML viewers as the Python version, including their PNG and GIF export buttons. It also adds a native MATLAB animation.
 
 - **Base MATLAB only.** No Signal Processing Toolbox is needed: Welch/H1, coherence and peak picking are implemented directly.
 - **Matches the Python version to round-off (verified on GNU Octave 7.3 and on MATLAB R2026b in CI; other releases untested).** A parity test runs both on the same data.

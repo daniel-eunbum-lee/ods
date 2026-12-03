@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-j6tMKOf0fxk6LsPbytN8ZUO00LMRbEk6JqCxrKLd0HQ='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lismn696/EYw1FaDx4PekiBM99k3y/DXFDMzfR7BJOY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -53,7 +53,8 @@ body {
   margin: 0; background: var(--surface-0); color: var(--text-primary);
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-header { padding: 14px 16px 6px; }
+header { padding: 14px 16px 6px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+button.exp { font-size: 12px; padding: 2px 8px; }
 h1 { font-size: 18px; margin: 0 0 2px; font-weight: 600; }
 .meta { color: var(--text-secondary); font-size: 12.5px; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; padding: 8px 16px 16px; }
@@ -113,8 +114,9 @@ tbody tr { cursor: pointer; }
 </head>
 <body>
 <header>
-  <h1>Operating deflection shapes</h1>
-  <div class="meta" id="meta"></div>
+  <div><h1>Operating deflection shapes</h1>
+  <div class="meta" id="meta"></div></div>
+  <button id="savePage" class="exp" title="One PNG of the 3D view and both plots, as shown, with a caption">Save page PNG</button>
 </header>
 <main>
   <section class="card">
@@ -125,6 +127,8 @@ tbody tr { cursor: pointer; }
         <button data-mode="el" title="Least-squares 6-DOF rigid-body motion removed: only deformation is left. Best for elastic modes">Elastic only</button>
       </div>
       <button id="play">Pause</button>
+      <button id="gif" title="Animated GIF of one cycle of the shape shown (36 frames, current view, amplitude and camera)">GIF</button>
+      <button id="png3d" class="exp" title="PNG of the 3D view with its readout">PNG</button>
       <label class="ctl">Amplitude <input id="gain" type="range" min="0" max="3" step="0.05" value="1"></label>
       <label class="ctl">Speed <input id="speed" type="range" min="0.1" max="2" step="0.05" value="0.6"></label>
       <div class="seg" role="group" aria-label="View">
@@ -143,7 +147,7 @@ tbody tr { cursor: pointer; }
       <span>mean coherence = <b id="rCoh"></b></span>
       <span class="legend3d">|u| small <span class="bar"></span> large</span>
     </div>
-    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses.</div>
+    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses. <b>PNG</b> saves a panel, <b>GIF</b> one cycle of the shape.</div>
   </section>
 
   <aside class="card">
@@ -156,11 +160,13 @@ tbody tr { cursor: pointer; }
   <section class="card plots">
     <div class="plothead">
       <span class="title" id="specTitle"></span>
+      <button id="pngSpec" class="exp" title="PNG of this plot">PNG</button>
       <span class="key"><span><i style="background:var(--series-1)"></i>Channel norm</span><span><i style="background:var(--text-muted)"></i>Individual channels</span><span id="keySel" style="display:none"><i style="background:var(--series-2)"></i><span id="keySelName"></span></span></span>
     </div>
     <div class="plotwrap"><canvas id="spec"></canvas><canvas id="specOv" class="overlay"></canvas><div class="tip" id="specTip"></div></div>
     <div class="plothead" style="margin-top:8px">
       <span class="title" id="cohTitle">Coherence with control accelerometer</span>
+      <button id="pngCoh" class="exp" title="PNG of this plot">PNG</button>
       <span class="key"><span><i style="background:var(--series-1)"></i>Mean over channels</span><span><i style="background:var(--series-2)"></i>Minimum</span></span>
     </div>
     <div class="plotwrap"><canvas id="coh"></canvas><canvas id="cohOv" class="overlay"></canvas><div class="tip" id="cohTip"></div></div>
@@ -584,6 +590,7 @@ function renderPeaks() {
   el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => select(+b.dataset.k)));
 }
 function select(k) {
+  if (gifBtn.disabled) return;  // recording a GIF: the shape must not change under it
   S.k = Math.min(Math.max(k, kLo), NF - 1);
   ensureShapes(); renderPeaks(); drawOverlays(); draw3d();
 }
@@ -620,7 +627,7 @@ document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
   draw3d();
 });
 let drag = null;
-cv3.addEventListener("pointerdown", (e) => { drag = [e.clientX, e.clientY, S.yaw, S.pitch]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
+cv3.addEventListener("pointerdown", (e) => { if (gifBtn.disabled) return; drag = [e.clientX, e.clientY, S.yaw, S.pitch]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
 cv3.addEventListener("pointermove", (e) => {
   if (!drag) return;
   S.yaw = drag[2] + (e.clientX - drag[0]) * 0.01;
@@ -629,10 +636,10 @@ cv3.addEventListener("pointermove", (e) => {
   draw3d();
 });
 cv3.addEventListener("pointerup", () => { drag = null; cv3.classList.remove("drag"); });
-cv3.addEventListener("wheel", (e) => { e.preventDefault(); S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); draw3d(); }, { passive: false });
-cv3.addEventListener("dblclick", () => document.querySelector('[data-view="iso"]').click());
+cv3.addEventListener("wheel", (e) => { e.preventDefault(); if (gifBtn.disabled) return; S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); draw3d(); }, { passive: false });
+cv3.addEventListener("dblclick", () => gifBtn.disabled || document.querySelector('[data-view="iso"]').click());
 window.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
+  if (e.target.tagName === "INPUT" || gifBtn.disabled) return;
   if (e.key === "ArrowRight") { select(S.k + 1); e.preventDefault(); }
   else if (e.key === "ArrowLeft") { select(S.k - 1); e.preventDefault(); }
   else if (e.key === " ") { togglePlay(); e.preventDefault(); }
@@ -645,6 +652,274 @@ document.getElementById("meta").textContent = (HAS_CTRL
     (CTRLS.length > 1 ? ` (${CTRLS.length} controls, ${m.scheme})` : "") + " · "
   : `${m.title} · reference ${D.ch[REF].name} ${m.grms.toFixed(2)} ${m.units} rms · `) +
   `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.n_avg} averages) · ${resp.length} response channels`;
+
+// ---------- export (shared) ----------
+// Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
+// PNG: the panels as drawn, with a caption. GIF: frames of the 3D view, encoded here (the page
+// may load nothing, so there is no library; no Web Worker either, since the CSP allows only this
+// script), on the main thread with a yield between frames.
+
+/** Download a Blob as a file: a temporary object URL on a hidden <a download>. */
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.style.display = "none";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** A safe file-name stem from user text (the title) and context: only A-Z a-z 0-9 . _ -, at most
+ *  80 characters, never empty, never a Windows device name (CON, NUL, COM1, ...). */
+function fileStem(parts) {
+  let s = parts.filter(p => p != null && String(p) !== "").map(String).join("_")
+    .replace(/[^A-Za-z0-9._-]+/g, "_").replace(/[._-]{2,}/g, "_").replace(/^[._-]+/, "");
+  s = s.slice(0, 80).replace(/[._-]+$/, "");
+  if (!s) s = "ods";
+  if (/^(con|prn|aux|nul|com\d|lpt\d)([._-]|$)/i.test(s)) s = "ods_" + s;
+  return s;
+}
+
+/**
+ * One canvas holding caption lines over panels. Each panel is a list of canvases of the same CSS
+ * size drawn on top of each other (a plot and its cursor overlay). Drawn at the device pixel
+ * ratio, so the PNG is as sharp as the screen.
+ */
+function composeCanvas(panels, caption) {
+  const dpr = window.devicePixelRatio || 1, pad = 12, lineH = 18;
+  const w = Math.max(...panels.map(p => p[0].clientWidth));
+  const capH = caption.length ? caption.length * lineH + 4 : 0;
+  const h = pad + capH + panels.reduce((s, p) => s + p[0].clientHeight + pad, 0);
+  const cv = document.createElement("canvas");
+  cv.width = Math.round((w + 2 * pad) * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = css("--surface-1"); ctx.fillRect(0, 0, w + 2 * pad, h);
+  caption.forEach((line, i) => {
+    ctx.font = (i === 0 ? "600 14px " : "12px ") + "system-ui, sans-serif";
+    ctx.fillStyle = css(i === 0 ? "--text-primary" : "--text-secondary");
+    ctx.fillText(line, pad, pad + (i + 1) * lineH - 4);
+  });
+  let y = pad + capH;
+  for (const layers of panels) {
+    const pw = layers[0].clientWidth, ph = layers[0].clientHeight;
+    for (const c of layers) ctx.drawImage(c, pad, y, pw, ph);
+    y += ph + pad;
+  }
+  return cv;
+}
+/** Save panels (see composeCanvas) with a caption as name.png. */
+function savePng(panels, caption, name) {
+  composeCanvas(panels, caption).toBlob(b => { if (b) saveBlob(b, name + ".png"); }, "image/png");
+}
+
+/**
+ * Colour quantizer that keeps the frames. While a recording has at most 256 colours they are the
+ * palette exactly and frames are stored as palette indices (1 byte a pixel). From the 257th colour
+ * on, colours are binned to 5 bits per channel (2 bytes a pixel) and the palette is built from the
+ * bin counts and colour sums at the end (see gifPalette).
+ */
+function gifQuantizer() {
+  const count = new Uint32Array(32768), sum = new Float64Array(32768 * 3);
+  let exact = new Map();  // colour 0xRRGGBB -> palette index, until there are more than 256
+  const frames = [];
+  const binOf = (c) => (((c >> 19) & 31) << 10) | (((c >> 11) & 31) << 5) | ((c >> 3) & 31);
+  function toBins() {
+    const colours = [...exact.keys()];
+    for (let j = 0; j < frames.length; j++) {
+      const f = frames[j], o = new Uint16Array(f.length);
+      for (let p = 0; p < f.length; p++) o[p] = binOf(colours[f[p]]);
+      frames[j] = o;
+    }
+    exact = null;
+  }
+  return {
+    add(rgba) {
+      const n = rgba.length >> 2;
+      for (let i = 0; i < 4 * n; i += 4) {
+        const b = ((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3);
+        count[b]++; sum[3 * b] += rgba[i]; sum[3 * b + 1] += rgba[i + 1]; sum[3 * b + 2] += rgba[i + 2];
+      }
+      if (exact) {
+        const f = new Uint8Array(n);
+        let p = 0;
+        for (; p < n; p++) {
+          const c = (rgba[4 * p] << 16) | (rgba[4 * p + 1] << 8) | rgba[4 * p + 2];
+          let j = exact.get(c);
+          if (j === undefined) { if (exact.size === 256) break; j = exact.size; exact.set(c, j); }
+          f[p] = j;
+        }
+        if (p === n) { frames.push(f); return; }
+        toBins();
+      }
+      const o = new Uint16Array(n);
+      for (let p = 0, i = 0; p < n; p++, i += 4) o[p] = ((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3);
+      frames.push(o);
+    },
+    /** Looping animated GIF of the frames added, each w x h, ``delayCs`` hundredths of a second apart. */
+    encode(w, h, delayCs) {
+      let pal, lut = null;
+      if (exact) pal = [...exact.keys()].map(c => [(c >> 16) & 255, (c >> 8) & 255, c & 255]);
+      else ({ pal, lut } = gifPalette(count, sum));
+      const out = [];
+      const u16 = (v) => out.push(v & 255, (v >> 8) & 255);
+      for (const ch of "GIF89a") out.push(ch.charCodeAt(0));
+      u16(w); u16(h); out.push(0xF7, 0, 0);  // global colour table of 256 entries
+      for (let j = 0; j < 256; j++) out.push(...(pal[j] || [0, 0, 0]));
+      out.push(0x21, 0xFF, 11);
+      for (const ch of "NETSCAPE2.0") out.push(ch.charCodeAt(0));
+      out.push(3, 1, 0, 0, 0);  // loop forever
+      const idx = new Uint8Array(w * h);
+      const dict = { code: new Int32Array(4096 * 256), stamp: new Int32Array(4096 * 256), gen: 0 };
+      for (const f of frames) {
+        out.push(0x21, 0xF9, 4, 0x04); u16(delayCs); out.push(0, 0);  // graphic control: keep frame, delay
+        out.push(0x2C); u16(0); u16(0); u16(w); u16(h); out.push(0);
+        if (lut) { for (let p = 0; p < w * h; p++) idx[p] = lut[f[p]]; } else idx.set(f);
+        out.push(8);
+        gifLzw(idx, out, dict);
+      }
+      out.push(0x3B);
+      return Uint8Array.from(out);
+    },
+  };
+}
+
+/** Palette from bin counts and colour sums: the 256 most frequent bins, each the mean of its
+ *  colours (so within 7 levels per channel of every colour in it); every other bin maps to the
+ *  nearest palette entry through a 32768-entry table. */
+function gifPalette(count, sum) {
+  const bins = [];
+  for (let b = 0; b < 32768; b++) if (count[b]) bins.push(b);
+  bins.sort((p, r) => count[r] - count[p] || p - r);
+  const top = bins.slice(0, 256);
+  const pal = top.map(b => [0, 1, 2].map(j => Math.round(sum[3 * b + j] / count[b])));
+  if (!pal.length) pal.push([0, 0, 0]);
+  const lut = new Uint8Array(32768);
+  for (let b = 0; b < 32768; b++) {
+    const r = ((b >> 10) & 31) * 8 + 4, g = ((b >> 5) & 31) * 8 + 4, bl = (b & 31) * 8 + 4;
+    let best = 0, bd = Infinity;
+    for (let j = 0; j < pal.length; j++) {
+      const d = (pal[j][0] - r) ** 2 + (pal[j][1] - g) ** 2 + (pal[j][2] - bl) ** 2;
+      if (d < bd) { bd = d; best = j; }
+    }
+    lut[b] = best;
+  }
+  top.forEach((b, j) => { lut[b] = j; });  // a bin in the palette is its own entry
+  return { pal, lut };
+}
+
+/** GIF LZW of 8-bit indices appended to ``out`` as <= 255-byte sub-blocks (minimum code size 8).
+ *  ``dict`` holds the code table; a generation stamp clears it without refilling it. */
+function gifLzw(indices, out, dict) {
+  const CLEAR = 256, EOI = 257;
+  let next = EOI + 1, size = 9, acc = 0, nbits = 0;
+  const block = [];
+  const flush = () => { out.push(block.length, ...block); block.length = 0; };
+  const emit = (c) => {
+    acc |= c << nbits; nbits += size;
+    while (nbits >= 8) { block.push(acc & 255); acc >>>= 8; nbits -= 8; if (block.length === 255) flush(); }
+  };
+  dict.gen++;
+  emit(CLEAR);
+  let prefix = indices[0];
+  for (let i = 1; i < indices.length; i++) {
+    const k = indices[i], key = prefix * 256 + k;
+    if (dict.stamp[key] === dict.gen) { prefix = dict.code[key]; continue; }
+    emit(prefix);
+    if (next === 4096) {  // table full: clear it and start again with 9-bit codes
+      emit(CLEAR); dict.gen++; next = EOI + 1; size = 9;
+    } else {
+      if (next >= (1 << size)) size++;
+      dict.stamp[key] = dict.gen; dict.code[key] = next++;
+    }
+    prefix = k;
+  }
+  emit(prefix);
+  // a decoder adds an entry on reading that last code: widen as it will before it reads EOI
+  if (next === (1 << size) && size < 12) size++;
+  emit(EOI);
+  if (nbits > 0) { block.push(acc & 255); if (block.length === 255) flush(); }
+  if (block.length) flush();
+  out.push(0);  // block terminator
+}
+
+/** Looping animated GIF of RGBA frames (each w x h), ``delayCs`` hundredths of a second apart. */
+function encodeGif(frames, w, h, delayCs) {
+  const q = gifQuantizer();
+  for (const f of frames) q.add(f);
+  return q.encode(w, h, delayCs);
+}
+
+/**
+ * Record ``n`` frames of the 3D view and save them as name.gif. ``render(i)`` draws frame i on
+ * ``canvas``; ``captionOf(i)`` is the text above it. Frames are at most 640 px wide (scale 1: GIFs
+ * are not scaled for high-density screens) and smaller when needed to keep the recording under
+ * GIF_MAX_PIXELS in all. Resolves to the GIF's size in bytes.
+ */
+const GIF_MAX_PIXELS = 40e6;
+async function recordGif(canvas, n, render, captionOf, name, onProgress) {
+  const capH = 22, aspect = Math.max(1, canvas.clientHeight) / Math.max(1, canvas.clientWidth);
+  let cw = Math.min(640, Math.max(1, canvas.clientWidth));
+  const fit = Math.sqrt(GIF_MAX_PIXELS / n / aspect);  // width at which n frames fill the budget
+  cw = Math.max(64, Math.min(cw, Math.floor(fit)));
+  const ch = Math.max(1, Math.round(cw * aspect)), W = cw, H = ch + capH;
+  const cap = document.createElement("canvas");
+  cap.width = W; cap.height = H;
+  const ctx = cap.getContext("2d");
+  const q = gifQuantizer();
+  for (let i = 0; i < n; i++) {
+    render(i);
+    ctx.fillStyle = css("--surface-1"); ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(canvas, 0, capH, cw, ch);
+    ctx.font = "12px system-ui, sans-serif"; ctx.fillStyle = css("--text-secondary");
+    ctx.fillText(captionOf(i), 8, 15);
+    q.add(ctx.getImageData(0, 0, W, H).data);
+    if (onProgress) onProgress(i + 1, n);
+    await new Promise(r => setTimeout(r, 0));  // keep the page responsive
+  }
+  if (onProgress) onProgress(n, n, true);
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));  // paint "Encoding" before the page is busy
+  const gif = q.encode(W, H, 4);  // 4 cs: 25 frames per second
+  saveBlob(new Blob([gif], { type: "image/gif" }), name + ".gif");
+  return gif.length;
+}
+// ---------- end export ----------
+
+const MODE_NAME = { abs: "absolute", rel: "relative", el: "elastic" };
+const readoutText = () => [...document.querySelectorAll(".readout > span:not(.legend3d)")]
+  .map(e => e.textContent.replace(/\s+/g, " ").trim()).join(" · ");
+const stem = (what) => fileStem([m.title, fmtHz(D.f[S.k]).replace(" ", ""), MODE_NAME[S.mode], what]);
+const plotLayers = (id) => [document.getElementById(id), document.getElementById(id + "Ov")];
+const head = () => `${m.title} · ${MODE_NAME[S.mode]} view`;
+document.getElementById("png3d").onclick = () => savePng([[cv3]], [head(), readoutText()], stem("shape"));
+document.getElementById("pngSpec").onclick = () =>
+  savePng([plotLayers("spec")], [head(), document.getElementById("specTitle").textContent], stem("spectrum"));
+document.getElementById("pngCoh").onclick = () =>
+  savePng([plotLayers("coh")], [head(), document.getElementById("cohTitle").textContent], stem("coherence"));
+document.getElementById("savePage").onclick = () => savePng([[cv3], plotLayers("spec"), plotLayers("coh")],
+  [head(), document.getElementById("meta").textContent, readoutText()], stem("page"));
+const gifBtn = document.getElementById("gif");
+const GIF_FRAMES = 36;
+gifBtn.onclick = async () => {
+  if (gifBtn.disabled) return;
+  const keep = { playing: S.playing, phase: S.phase };
+  let failed = false;
+  const busy = [...document.querySelectorAll("button, input")];
+  const was = busy.map(b => b.disabled);
+  busy.forEach(b => { b.disabled = true; });
+  S.playing = false;
+  const cap = `${m.title} · f = ${fmtHz(D.f[S.k])} · ${MODE_NAME[S.mode]} · max |u| = ${fmtLen(shapeMax)}/${D.meta.units}`;
+  try {
+    await recordGif(cv3, GIF_FRAMES, (i) => { S.phase = 2 * Math.PI * i / GIF_FRAMES; draw3d(); }, () => cap,
+      stem("cycle"), (i, n, enc) => { gifBtn.textContent = enc ? "Encoding…" : `GIF ${Math.round(100 * i / n)}%`; });
+  } catch (err) {
+    console.error(err);
+    failed = true;
+  } finally {
+    busy.forEach((b, i) => { b.disabled = was[i]; });
+    gifBtn.textContent = failed ? "GIF failed" : "GIF";
+    S.playing = keep.playing; S.phase = keep.phase; draw3d();
+  }
+};
 
 function redrawAll() { cache = null; drawSpec(); drawCoh(); drawOverlays(); draw3d(); }
 window.addEventListener("resize", redrawAll);
