@@ -308,8 +308,9 @@ def test_field_data_gives_the_absolute_view_only(shock, tmp_path):
     N = res.svd_noise
     assert res.svd and np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-12)
     resp = field.responses
-    assert np.allclose(res.disp[:, resp], res.disp_raw[:, resp] - res.disp_raw[:, resp] @ N, atol=1e-12)
-    assert np.allclose(res.acc[:, resp], res.acc_raw[:, resp] - res.acc_raw[:, resp] @ N, atol=1e-12)
+    # Tolerances relative to the data: the products round differently with each BLAS (CI platforms).
+    assert np.allclose(res.disp[:, resp], res.disp_raw[:, resp] - res.disp_raw[:, resp] @ N, atol=1e-12 * np.abs(res.disp_raw).max())
+    assert np.allclose(res.acc[:, resp], res.acc_raw[:, resp] - res.acc_raw[:, resp] @ N, atol=1e-12 * np.abs(res.acc_raw).max())
     assert np.allclose(np.eye(resp.size) - N, svd_projector(res.acc_raw[:, resp])[0], atol=1e-12)
     export_transient(res, tmp_path)
     z = np.load(tmp_path / "transient_results.npz")
@@ -590,7 +591,9 @@ def test_one_noise_matrix_cleans_every_view(shock):
         scale = np.abs(a_off).max()
         assert np.allclose(a_on[:, resp], a_off[:, resp] - a_off[:, resp] @ N, atol=1e-12 * scale)
         assert np.array_equal(a_on[:, test.controls], a_off[:, test.controls])
-    assert np.allclose(on.disp - on.disp_rel, off.disp - off.disp_rel, atol=1e-12)  # same table motion removed
+    # same table motion removed (relative to the table displacement, ~16 mm here: a fixed 1e-12 mm
+    # was within 25 % of plain rounding and failed on other BLAS builds in CI)
+    assert np.allclose(on.disp - on.disp_rel, off.disp - off.disp_rel, atol=1e-12 * np.abs(off.disp).max())
     assert np.array_equal(on.table_disp, off.table_disp)
     # the elastic view is the relative view projected on P
     P = R - N
