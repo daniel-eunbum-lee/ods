@@ -22,7 +22,8 @@ testdata/
 | `id` | Unique name, shown in test reports |
 | `description` | What the case verifies, and where the golden values come from |
 | `input` | Test folder, relative to `testdata/` |
-| `options` | Pipeline options: `df` (Hz) and `band` (`[fmin, fmax]` Hz) |
+| `pipeline` | Optional: `"transient"` runs the time-domain pipeline; absent means the spectral one |
+| `options` | Pipeline options. Spectral: `df` (Hz) and `band` (`[fmin, fmax]` Hz). Transient: `t0`, `t1` (s), `hp` (Hz), `n_events`, `min_spacing` (s) |
 | `expected` | Golden outputs (`.mat`, readable from both languages), relative to `testdata/` |
 | `checks` | List of `{quantity, rtol, atol, atol_fullscale}`; `quantity` is a variable name in the golden file |
 
@@ -45,7 +46,8 @@ returns a struct array.
 1. Put the input folder in `data/<name>/` and write the golden outputs (extend a script in `generate/`).
 2. Add `cases/<name>.json`. A runner needs a new quantity only if it is not already one of
    the names both runners expose (`T`, `coh`, `Gbb`, `Gxx`, `T_rel`, `T_el`, `disp`, `disp_el`, `rigid_R`,
-   `Gctrl`, `ctrl_scale`, `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`); add it to both.
+   `Gctrl`, `ctrl_scale`, `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`; for transient cases
+   `tr_t`, `tr_disp`, `tr_acc_el`, `tr_disp_el`, `tr_table_disp`, `tr_event_index` (1-based), `tr_event_t`); add it to both.
 3. Run both suites. Do not loosen a tolerance to make a case pass without saying why in the PR.
 
 ## Regenerating the parity golden file
@@ -71,4 +73,12 @@ resonance). Regenerate it after `parity`, or after an intended change to the mul
 
 ```
 cd python && uv run python ../testdata/generate/make_multicontrol_fixture.py
+```
+
+`parity-shock` (time-domain pipeline) is a 0.5 s synthetic half-sine shock on the box (fs 1024 Hz),
+processed by the Python transient pipeline. Regenerate it only after an intended change to that
+method:
+
+```
+cd python && uv run python ../testdata/generate/make_shock_fixture.py
 ```

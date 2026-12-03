@@ -1,0 +1,17 @@
+{
+  "id": "parity-shock",
+  "description": "Synthetic 9-node box on isolators under an 11 ms, 20 g half-sine along Z, processed by the time-domain (transient) pipeline. Golden values written by testdata/generate/make_shock_fixture.py from the Python pipeline, so this checks that the two implementations agree (and do not drift); accuracy against exact solutions is checked by python/tests/test_transient.py.",
+  "pipeline": "transient",
+  "input": "data/parity-shock",
+  "options": {"t0": 0.0, "t1": 0.5, "hp": 10.0, "n_events": 3, "min_spacing": 0.01},
+  "expected": "data/parity-shock/expected.mat",
+  "checks": [
+    {"quantity": "tr_t",           "rtol": 1e-12, "atol": 0,     "atol_fullscale": 0},
+    {"quantity": "tr_disp",        "rtol": 1e-9,  "atol": 0,     "atol_fullscale": 1e-11},
+    {"quantity": "tr_acc_el",      "rtol": 1e-9,  "atol": 0,     "atol_fullscale": 1e-11},
+    {"quantity": "tr_disp_el",     "rtol": 1e-9,  "atol": 0,     "atol_fullscale": 1e-11},
+    {"quantity": "tr_table_disp",  "rtol": 1e-9,  "atol": 0,     "atol_fullscale": 1e-11},
+    {"quantity": "tr_event_index", "rtol": 0,     "atol": 0,     "atol_fullscale": 0},
+    {"quantity": "tr_event_t",     "rtol": 1e-12, "atol": 0,     "atol_fullscale": 0}
+  ]
+}

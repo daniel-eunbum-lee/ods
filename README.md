@@ -23,6 +23,7 @@ What it does:
   - **Relative to table**: for isolator and rigid-body modes.
   - **Elastic**: least-squares 6-DOF rigid-body motion removed, so you see what's deforming even on isolated units.
 - **Automatic peak picking**, gated on coherence, plus an MPC readout that flags mixed or complex shapes.
+- **Time-domain ODS for shock and other transients** (`ods transient`). It shows the deflection at each instant: acceleration, and displacement integrated with a zero-phase high-pass. It has the same three views, the largest-deflection instants, and its own viewer with a time slider. Without filtering it matches an exact SDOF half-sine solution within 0.2 %. The high-pass you choose trades amplitude against noise; see [method §8](docs/method.md#8-time-domain-ods-for-transients-shock).
 - **A standalone HTML viewer** in one shareable file with no dependencies. It animates the 3D shape, and you can click any frequency on the spectrum.
 - **Report-ready outputs**: CSVs (transmissibility, coherence, ASD, per-peak shapes in mm/g) and an NPZ of everything.
 - **Validated** against the exact solution of a base-driven cantilever beam: transmissibility within 0.7 % (p99) away from resonances, peaks at the analytic natural frequencies, and shapes matching the exact ODS to MAC > 0.99999. A synthetic box-on-isolators test with known modes adds peaks within 0.4 % and MAC up to 0.999 ([details](docs/method.md#validation)).
@@ -122,7 +123,7 @@ There is no MATLAB equivalent of `pyproject.toml`; to have MATLAB list the produ
 |---|---|
 | [How to use](docs/how-to-use.md) | Install, demo, viewer controls, step-by-step setup for your own data, outputs, tuning, troubleshooting |
 | [Data format](docs/data-format.md) | Exact spec for every input file |
-| [Method](docs/method.md) | H1 and coherence, relative/elastic views, displacement, peak picking, MPC/MAC, validation results, limits |
+| [Method](docs/method.md) | H1 and coherence, relative/elastic views, displacement, peak picking, MPC/MAC, the time-domain ODS for transients, validation results, limits |
 | [References](docs/references.md) | Sources |
 
 ![Spectrum and coherence plots](docs/images/viewer-spectra.jpg)
@@ -138,9 +139,10 @@ python/                  Python implementation (pyproject.toml, uv.lock)
     spectra.py           Welch H1 transmissibility, coherence, ASDs
     shapes.py            relative/elastic transforms, displacement, peak picking, MPC, MAC
     pipeline.py          run() and export()
-    viewer.py            builds the HTML viewer from viewer_template.html
-    synth.py             synthetic box-on-isolators shaker test with known modes
-    __main__.py          `ods synth` / `ods run` command line
+    transient.py         time-domain ODS for shock/transients: run_transient(), export_transient()
+    viewer.py            builds the HTML viewers from viewer_template.html / transient_viewer_template.html
+    synth.py             synthetic box-on-isolators test with known modes (random or half-sine shock)
+    __main__.py          `ods synth` / `ods run` / `ods transient` command line
   tests/                 pytest suite (analytic benchmarks, unit tests, shared-case runner)
 matlab/                  MATLAB implementation
   toolbox/               what a MATLAB user installs: +ods package, resources/, examples/

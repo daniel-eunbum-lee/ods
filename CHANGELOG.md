@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Adds a time-domain ODS for shock and other transients.
+
+- `ods transient <test_dir>` (MATLAB: `ods.processTransient`) reads the same test folder and shows the deflection at each instant. It gives filtered acceleration, and displacement integrated in the frequency domain with a zero-phase high-pass (`--hp`, default 5 Hz; about ¼ of the lowest mode of interest). The Absolute, Relative and Elastic views are kept (field data: Absolute only), and it reports the instants of largest deflection (`--n-events`). Options: `--t0/--t1` window, `--lp`, `--baseline`, `--min-spacing`, `--max-points`.
+- Outputs: `transient_results.npz` / `.mat`, `transient_events.csv`, `transient_time_histories.csv`, and a new standalone viewer `ods_transient_viewer.html` with a time slider and playback.
+- A warning when the window is shorter than 2/hp: the high-pass cannot act there, and the displacement would depend on the window length.
+- `ods synth --shock` (Python) writes a synthetic half-sine shock test with the true relative displacement in `truth.npz`; `ods transient` compares against it.
+- Validated against an independent SDOF half-sine solution and the synthetic box's modal truth (`docs/method.md` §8). New shared case `parity-shock`; `pipeline` field in case specs; SQA requirement R18.
+
 ## 0.2.0
 
 Adds field data (`role=reference`) and several control channels (`control_scheme` average / max).

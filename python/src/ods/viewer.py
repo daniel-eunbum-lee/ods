@@ -12,6 +12,9 @@ from .pipeline import Results
 from .shapes import node_projectors
 
 _TEMPLATE = Path(__file__).with_name("viewer_template.html")
+_TRANSIENT_TEMPLATE = Path(__file__).with_name("transient_viewer_template.html")
+# Above this the embedded data makes the page slow to open; the CLI says so (lower --max-points).
+VIEWER_WARN_BYTES = 20 * 2**20
 
 
 def _rounded(a: np.ndarray, sig: int = 5) -> list[float]:
@@ -106,6 +109,73 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
     # read_text turns any CRLF into LF and newline="\n" keeps it that way on Windows: the page's
     # Content-Security-Policy allows its script by a hash of the exact (LF) script text.
     html = _TEMPLATE.read_text(encoding="utf-8").replace("/*__ODS_DATA__*/", embed_json(data))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html, encoding="utf-8", newline="\n")
+    return out_path
+
+
+def _geometry(t) -> dict:
+    """Nodes, wireframe lines, channels and the per-node projectors, as the transient viewer embeds them
+    (the spectral viewer builds the same keys inline in ``build_viewer``)."""
+    proj = node_projectors(t.node_ids, t.channel_nodes, t.channel_dirs, t.responses)
+    return {
+        "ch": [
+            {"name": n, "node": int(nd), "dir": [round(float(v), 6) for v in d]}
+            for n, nd, d in zip(t.channel_names, t.channel_nodes, t.channel_dirs)
+        ],
+        "nodes": [
+            {"id": int(i), "x": float(x), "y": float(y), "z": float(z), "base": bool(b)}
+            for i, (x, y, z), b in zip(t.node_ids, t.node_xyz, t.node_is_base)
+        ],
+        "lines": [[int(a), int(b)] for a, b in t.lines],
+        "resp": t.responses.tolist(),
+        "proj": {str(nid): {"idx": idx.tolist(), "P": np.round(P, 8).tolist()} for nid, (idx, P) in proj.items()},
+    }
+
+
+def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_points: int = 4000) -> Path:
+    """Write the time-domain viewer page for a ``transient.TransientResults``.
+
+    Only the absolute acceleration and displacement (and the table motion) are embedded; the page
+    derives the relative and elastic views from them, as the spectral viewer does. They keep 7
+    significant figures: the elastic part can be ~1e-3 of the absolute motion it is the
+    difference of, and 5 figures left 0.2 % error in it. Every k-th
+    sample is kept (plus the event samples) so the page stays small; that is stated on the page.
+    """
+    from .transient import display_indices
+
+    t = res.test
+    idx = display_indices(res.t.size, res.events, max_points)
+    pos = {int(i): j for j, i in enumerate(idx)}
+    step = max(1, int(np.ceil(res.t.size / max_points)))
+    data = {
+        "meta": {
+            "title": title,
+            "fs": t.fs,
+            "units": t.units,
+            "excitation": t.excitation_axis.tolist() if t.has_control else [],
+            "control": int(t.control) if t.has_control else -1,
+            "controls": t.controls.tolist(),
+            "hp": res.hp,
+            "lp": res.lp,
+            "baseline": round(res.baseline, 6),
+            "window": [round(res.window[0], 6), round(res.window[1], 6)],
+            "min_spacing": res.min_spacing,
+            "event_view": res.event_view,
+            "n_samples": int(res.t.size),
+            "step": step,
+        },
+        "t": _rounded(res.t[idx], 9),
+        "acc": [_rounded(res.acc[idx, c], 7) for c in range(res.acc.shape[1])],
+        "disp": [_rounded(res.disp[idx, c], 7) for c in range(res.disp.shape[1])],
+        "rigidR": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
+        "events": [{"i": pos[e.index], "t": e.t, "norm": e.norm_mm, "ch": e.channel} for e in res.events],
+        **_geometry(t),
+    }
+    if t.has_control:
+        data["tableAcc"] = _rounded(res.table_acc[idx], 7)
+        data["tableDisp"] = _rounded(res.table_disp[idx], 7)
+    html = _TRANSIENT_TEMPLATE.read_text(encoding="utf-8").replace("/*__ODS_DATA__*/", embed_json(data))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8", newline="\n")
     return out_path

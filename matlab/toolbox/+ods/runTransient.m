@@ -1,0 +1,152 @@
+function res = runTransient(test, opts)
+%RUNTRANSIENT Time-domain ODS of a shock or other transient (twin of Python's run_transient).
+%   res = ods.runTransient(test)
+%   res = ods.runTransient(test, opts) with optional fields
+%     t0, t1     window, s on the record's time axis (default: the whole record)
+%     hp         high-pass corner, Hz (5): about 1/4 of the lowest mode of interest
+%     lp         low-pass corner, Hz ([]: none)
+%     baseline   offset-removal span at the window start, s (default 5 % of the window; 0: none)
+%     nEvents    instants of largest deflection to report (5)
+%     minSpacing minimum time between events, s (0.01)
+%
+%   Fields of res: test, t (N x 1, s), window [t0 t1], hp, lp, baseline (s used), acc and disp
+%   (filtered acceleration in test units and displacement in mm, N x nch, absolute), accRel,
+%   dispRel, accEl, dispEl (relative to the table / rigid body removed; [] for field data),
+%   tableAcc, tableDisp (N x 1, gain-corrected average of the controls along e), rigidR,
+%   events (struct array: index (1-based, in the window), t, normMm, channel), minSpacing and
+%   eventView ('elastic' with a control, else 'absolute'). See docs/method.md section 8.
+    if nargin < 2, opts = struct(); end
+    fs = test.fs;
+    hp = getOpt(opts, 'hp', 5);
+    lp = getOpt(opts, 'lp', []);
+    nEvents = getOpt(opts, 'nEvents', 5);
+    minSpacing = getOpt(opts, 'minSpacing', 0.01);
+    if ~(isscalar(hp) && isfinite(hp) && hp > 0 && hp < fs / 2)
+        error('ods:runTransient', 'hp must be a high-pass corner between 0 and fs/2 = %g Hz, got %g', fs / 2, hp);
+    end
+    if ~isempty(lp) && ~(isscalar(lp) && isfinite(lp) && lp > hp && lp < fs / 2)
+        error('ods:runTransient', 'lp must lie between hp = %g Hz and fs/2 = %g Hz, got %g', hp, fs / 2, lp);
+    end
+    if ~(isscalar(nEvents) && isfinite(nEvents) && nEvents >= 0 && nEvents == round(nEvents))
+        error('ods:runTransient', 'nEvents must be a non-negative integer');
+    end
+    if ~(isscalar(minSpacing) && isfinite(minSpacing) && minSpacing >= 0)
+        error('ods:runTransient', 'minSpacing must be >= 0 s');
+    end
+
+    if ~isfield(test, 'reference') || isempty(test.reference), test.reference = test.control; end   % hand-built struct
+    if ~isfield(test, 'controls'), test.controls = test.control; end
+    test.controls = reshape(test.controls, 1, []);
+
+    nRec = size(test.data, 1);
+    dur = nRec / fs;
+    t0 = getOpt(opts, 't0', 0);
+    t1 = getOpt(opts, 't1', dur);
+    if ~(isfinite(t0) && isfinite(t1) && t0 >= 0 && t0 < t1 && t1 <= dur + 0.5 / fs)
+        error('ods:runTransient', 'Window must satisfy 0 <= t0 < t1 <= %g s (record length), got t0=%g, t1=%g', dur, t0, t1);
+    end
+    i0 = floor(t0 * fs + 0.5);            % 0-based first sample, as in Python
+    i1 = min(nRec, floor(t1 * fs + 0.5)); % exclusive end
+    n = i1 - i0;
+    if n < 64
+        error('ods:runTransient', 'Window holds %d samples; at least 64 are needed', n);
+    end
+    nch = size(test.data, 2);
+    need = 10 * n * nch * 8;  % peak use: the six results plus the copies made on the way
+    maxBytes = 8 * 2^30;      % the same limit as Python (ods.io.MAX_TIME_DATA_BYTES)
+    if need > maxBytes
+        error('ods:runTransient', ['Window would need %.3g GiB of memory, above the %.3g GiB limit; ' ...
+            'choose a shorter window (t0/t1)'], need / 2^30, maxBytes / 2^30);
+    end
+    if hp * n / fs < 2
+        % Fewer than two high-pass periods in the window: the corner falls at or below the first
+        % FFT bins, so the high-pass mostly removes the mean (as Python's run_transient warns).
+        warning('ods:runTransient:shortWindow', ['The window (%g s) is shorter than 2/hp = %g s, so the %g Hz ' ...
+            'high-pass cannot act as designed and the displacement depends on the window length; ' ...
+            'use a longer window or a higher hp'], n / fs, 2 / hp, hp);
+    end
+    baseline = getOpt(opts, 'baseline', 0.05 * n / fs);
+    if ~(isfinite(baseline) && baseline >= 0 && baseline <= n / fs)
+        error('ods:runTransient', 'baseline must be between 0 and the window length %g s, got %g', n / fs, baseline);
+    end
+    nBase = floor(baseline * fs + 0.5);
+    if baseline > 0, nBase = max(1, nBase); end
+
+    hasControl = ~isempty(test.control);
+    if hasControl, refs = test.controls; else, refs = test.reference; end
+    for c = refs   % same checks as ods.runPipeline
+        if ~(std(test.data(:, c)) > 0)
+            if hasControl, role = 'Control'; else, role = 'Reference'; end
+            error('ods:runTransient', '%s channel ''%s'' is constant (or not finite): no reference signal', ...
+                role, test.channelNames{c});
+        end
+    end
+    if hasControl
+        gains = test.channelDirs(test.controls, :) * test.excitation(:);
+        for j = 1:numel(gains)
+            if abs(gains(j)) < 0.5
+                name = 'Control';
+                if numel(gains) > 1, name = sprintf('Control ''%s''', test.channelNames{test.controls(j)}); end
+                error('ods:runTransient', ['%s direction is %.0f deg from the excitation axis; ' ...
+                    'check its direction in channels.csv and excitation_axis in test.json'], ...
+                    name, acosd(min(1, abs(gains(j)))));
+            end
+        end
+    end
+
+    [acc, dsp] = ods.integrateAccel(test.data(i0 + 1:i1, :), fs, hp, lp, test.units, nBase);
+    resp = test.responses;
+    minSep = floor(minSpacing * fs + 0.5);
+
+    res.test = test;
+    res.t = (i0 + (0:n - 1)') / fs;
+    res.window = [i0 i1] / fs;
+    res.hp = hp;
+    res.lp = lp;
+    res.baseline = nBase / fs;
+    res.acc = acc;
+    res.disp = dsp;
+    res.minSpacing = minSpacing;
+    if ~hasControl
+        res.accRel = []; res.dispRel = []; res.accEl = []; res.dispEl = [];
+        res.tableAcc = []; res.tableDisp = []; res.rigidR = [];
+        res.events = events(dsp, resp, res.t, nEvents, minSep);
+        res.eventView = 'absolute';
+        return
+    end
+    % Table acceleration along e: each control reads g_c = d_c . e of it, so divide by g_c and
+    % average. (The controller's "max" scheme combines spectra; in time an average is the estimate.)
+    res.tableAcc = mean(acc(:, test.controls) ./ gains(:)', 2);
+    res.tableDisp = mean(dsp(:, test.controls) ./ gains(:)', 2);
+    rigid = (test.channelDirs * test.excitation(:))';   % 1 x nch, d . e
+    res.accRel = acc - res.tableAcc * rigid;
+    res.dispRel = dsp - res.tableDisp * rigid;
+    [~, loc] = ismember(test.channelNodes(resp), test.nodeIds);
+    R = ods.rigidBodyProjector(test.nodeXyz(loc, :), test.channelDirs(resp, :));
+    res.accEl = zeros(size(acc));
+    res.dispEl = zeros(size(dsp));
+    res.accEl(:, resp) = res.accRel(:, resp) * R.';
+    res.dispEl(:, resp) = res.dispRel(:, resp) * R.';
+    res.rigidR = R;
+    res.events = events(res.dispEl, resp, res.t, nEvents, minSep);
+    res.eventView = 'elastic';
+end
+
+function ev = events(u, resp, t, nEvents, minSep)
+    ur = u(:, resp);
+    nrm = sqrt(sum(ur .^ 2, 2));
+    idx = ods.findEvents(nrm, nEvents, minSep);
+    ev = struct('index', {}, 't', {}, 'normMm', {}, 'channel', {});
+    for i = idx
+        [~, j] = max(abs(ur(i, :)));
+        ev(end + 1) = struct('index', i, 't', t(i), 'normMm', nrm(i), 'channel', resp(j)); %#ok<AGROW>
+    end
+end
+
+function v = getOpt(opts, name, default)
+    if isfield(opts, name) && ~isempty(opts.(name))
+        v = opts.(name);
+    else
+        v = default;
+    end
+end

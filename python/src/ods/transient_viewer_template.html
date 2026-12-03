@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
+     (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QU0jHhIFA7mpv2CuIlpuWMcrjiHvOUAWaPEUt5Lcuhw='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transient ODS Viewer</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f4f4f2;
+  --surface-1: #fcfcfb;
+  --border: #dcdbd6;
+  --grid: #e9e8e4;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #8a8984;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --channel: rgba(82, 81, 78, 0.16);
+  --ghost: rgba(82, 81, 78, 0.28);
+  --ramp-lo: #86b6ef;
+  --ramp-mid: #2a78d6;
+  --ramp-hi: #0d366b;
+  --base: #8a8984;
+  --accent-bg: #cde2fb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1a1a19;
+    --border: #383835;
+    --grid: #2a2a28;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #8f8e86;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --channel: rgba(195, 194, 183, 0.14);
+    --ghost: rgba(195, 194, 183, 0.25);
+    --ramp-lo: #184f95;
+    --ramp-mid: #3987e5;
+    --ramp-hi: #cde2fb;
+    --base: #8f8e86;
+    --accent-bg: #184f95;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--surface-0); color: var(--text-primary);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header { padding: 14px 16px 6px; }
+h1 { font-size: 18px; margin: 0 0 2px; font-weight: 600; }
+.meta { color: var(--text-secondary); font-size: 12.5px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; padding: 8px 16px 16px; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.seg button { border: 0; border-right: 1px solid var(--border); }
+.seg button:last-child { border-right: 0; }
+button {
+  font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 7px; padding: 4px 10px; cursor: pointer;
+}
+button.on { background: var(--accent-bg); }
+button:disabled { color: var(--text-muted); cursor: not-allowed; }
+label.ctl { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 13px; }
+input[type=range] { width: 110px; }
+#tslider { width: 100%; margin: 6px 0 0; }
+#view3d { width: 100%; height: 460px; display: block; cursor: grab; touch-action: none; }
+#view3d.drag { cursor: grabbing; }
+.readout { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
+.readout b { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.legend3d { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.legend3d .bar { width: 120px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--ramp-lo), var(--ramp-mid), var(--ramp-hi)); }
+h2 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+.peaks { display: flex; flex-direction: column; gap: 4px; max-height: 520px; overflow: auto; }
+.peak { display: grid; grid-template-columns: 22px 1fr auto; gap: 6px; text-align: left; align-items: baseline; padding: 6px 8px; }
+.peak .n { color: var(--text-muted); font-size: 12px; }
+.peak .f { font-weight: 600; font-variant-numeric: tabular-nums; }
+.peak .s { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hint { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
+.plots { grid-column: 1 / -1; }
+.plotwrap { position: relative; }
+.plotwrap canvas { width: 100%; display: block; }
+.plotwrap canvas.overlay { position: absolute; inset: 0; cursor: crosshair; }
+#hist, #histOv { height: 280px; }
+.plothead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 2px 0 4px; }
+.plothead .title { font-size: 13px; color: var(--text-secondary); }
+.key { display: inline-flex; gap: 12px; font-size: 12px; color: var(--text-secondary); }
+.key i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; border-radius: 1px; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; display: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,.12); font-variant-numeric: tabular-nums;
+}
+details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+.tablewrap { overflow: auto; max-height: 340px; margin-top: 6px; }
+table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { padding: 3px 8px; text-align: right; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 600; position: sticky; top: 0; background: var(--surface-1); }
+tr.sel td { background: var(--accent-bg); }
+tbody tr { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Transient deflection shapes</h1>
+  <div class="meta" id="meta"></div>
+</header>
+<main>
+  <section class="card">
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Motion reference">
+        <button data-mode="abs" class="on" title="Absolute motion, including the table">Absolute</button>
+        <button data-mode="rel" title="Motion relative to the shaker table: x - (d.e) x_table">Relative to table</button>
+        <button data-mode="el" title="Least-squares 6-DOF rigid-body motion removed: only deformation is left">Elastic only</button>
+      </div>
+      <div class="seg" role="group" aria-label="Quantity">
+        <button data-qty="disp" class="on" title="Displacement, mm (integrated with the high-pass filter shown above)">Displacement</button>
+        <button data-qty="acc" title="Filtered acceleration (no integration)">Acceleration</button>
+      </div>
+      <button id="play">Play</button>
+      <label class="ctl">Speed <input id="speed" type="range" min="-4" max="0" step="0.1" value="-2"> <span id="speedTxt"></span></label>
+      <label class="ctl">Amplitude <input id="gain" type="range" min="0" max="3" step="0.05" value="1"></label>
+      <div class="seg" role="group" aria-label="View">
+        <button data-view="iso" class="on">Iso</button>
+        <button data-view="xy">Top XY</button>
+        <button data-view="xz">Front XZ</button>
+        <button data-view="yz">Side YZ</button>
+      </div>
+      <label class="ctl"><input id="labels" type="checkbox"> Node labels</label>
+    </div>
+    <canvas id="view3d" aria-label="Deflection shape at the selected time"></canvas>
+    <input id="tslider" type="range" min="0" value="0" step="1" aria-label="Time">
+    <div class="readout">
+      <span>t = <b id="rT"></b></span>
+      <span>max |u| = <b id="rMax"></b> <span id="rMaxAt"></span></span>
+      <span>scale fixed over the window: <b id="rScale"></b></span>
+      <span class="legend3d">|u| small <span class="bar"></span> large</span>
+    </div>
+    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Deflections are drawn to one scale over the whole window (the largest motion fills about 12 % of the model), so a quiet instant looks still. ← / → step one displayed sample, space plays.</div>
+  </section>
+
+  <aside class="card">
+    <h2>Events</h2>
+    <div class="peaks" id="events"></div>
+    <div class="hint" id="eventHint"></div>
+    <div class="hint" id="viewHint">Views: <b>Relative</b> removes the table motion; <b>Elastic</b> also removes the least-squares rigid-body motion of the unit (bounce, rock), leaving only deformation.</div>
+  </aside>
+
+  <section class="card plots">
+    <div class="plothead">
+      <span class="title" id="histTitle"></span>
+      <span class="key"><span><i style="background:var(--series-1)"></i>Channel norm</span><span><i style="background:var(--text-muted)"></i>Individual channels</span><span id="keySel" style="display:none"><i style="background:var(--series-2)"></i><span id="keySelName"></span></span></span>
+    </div>
+    <div class="plotwrap"><canvas id="hist"></canvas><canvas id="histOv" class="overlay"></canvas><div class="tip" id="histTip"></div></div>
+    <details>
+      <summary>Channel table at the selected time</summary>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Channel</th><th>Node</th><th>Dir</th><th>Acceleration (<span class="unit"></span>)</th><th>Displacement (mm)</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+    </details>
+  </section>
+</main>
+
+<script id="ods-data" type="application/json">/*__ODS_DATA__*/</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("ods-data").textContent);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const NT = D.t.length, NCH = D.ch.length;
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// A shaker test has a control (table) channel: absolute, relative and elastic views. Field data
+// (control = -1) has no known table motion, so Absolute only.
+const HAS_CTRL = D.meta.control >= 0;
+const CTRLS = D.meta.controls || [];
+const resp = D.resp;
+
+// ---------- state ----------
+const S = {
+  k: D.events.length ? D.events[0].i : 0,
+  mode: HAS_CTRL ? "el" : "abs", qty: "disp", playing: false, gain: 1, rate: 0.01,
+  yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1, labels: false, selCh: -1, tPlay: 0,
+};
+
+// ---------- numerics ----------
+/** d.e for each channel: the table's contribution to an absolute reading. */
+const dDotE = D.ch.map(c => HAS_CTRL ? c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2] : 0);
+/**
+ * Per-view channel time histories, built once per (view, quantity):
+ *  abs: as measured (filtered);  rel: x - (d.e) x_table;  el: R rel over the response channels.
+ * The filter and integration are linear and identical for every channel, so applying the views
+ * after them is the same as before them.
+ */
+const viewCache = {};
+function viewArrays(mode, qty) {
+  const key = mode + qty;
+  if (viewCache[key]) return viewCache[key];
+  const src = qty === "acc" ? D.acc : D.disp;
+  const table = qty === "acc" ? D.tableAcc : D.tableDisp;
+  const out = src.map(a => Float64Array.from(a));
+  if (mode !== "abs") for (let c = 0; c < NCH; c++) if (dDotE[c]) for (let k = 0; k < NT; k++) out[c][k] -= dDotE[c] * table[k];
+  if (mode === "el") {
+    const R = D.rigidR;
+    const el = resp.map(() => new Float64Array(NT));
+    resp.forEach((_, a) => resp.forEach((cb, b) => {
+      const w = R[a][b]; if (w === 0) return;
+      const s = out[cb], d = el[a];
+      for (let k = 0; k < NT; k++) d[k] += w * s[k];
+    }));
+    for (let c = 0; c < NCH; c++) if (!resp.includes(c)) out[c].fill(0);
+    resp.forEach((c, a) => { out[c] = el[a]; });
+  }
+  return (viewCache[key] = out);
+}
+/** xyz vector per node at sample k for the current view and quantity. */
+function nodeVectors(k) {
+  const v = viewArrays(S.mode, S.qty);
+  const table = S.qty === "acc" ? D.tableAcc : D.tableDisp;
+  const out = new Map();
+  for (const n of D.nodes) {
+    // Base nodes move with the table (known only with a control); none in the relative/elastic views.
+    if (n.base && HAS_CTRL) {
+      const a = S.mode === "abs" ? table[k] : 0;
+      out.set(n.id, { u: D.meta.excitation.map(e => e * a), measured: true });
+      continue;
+    }
+    const pr = D.proj[n.id];
+    if (!pr) { out.set(n.id, { u: [0, 0, 0], measured: false }); continue; }
+    const u = [0, 0, 0];
+    pr.idx.forEach((c, j) => { for (let a = 0; a < 3; a++) u[a] += pr.P[a][j] * v[c][k]; });
+    out.set(n.id, { u, measured: true });
+  }
+  return out;
+}
+/** Channel norm over the response channels, per sample, for the current view and quantity. */
+const normCache = {};
+function normCurve() {
+  const key = S.mode + S.qty;
+  if (normCache[key]) return normCache[key];
+  const v = viewArrays(S.mode, S.qty), out = new Float64Array(NT);
+  for (const c of resp) for (let k = 0; k < NT; k++) out[k] += v[c][k] * v[c][k];
+  for (let k = 0; k < NT; k++) out[k] = Math.sqrt(out[k]);
+  return (normCache[key] = out);
+}
+/** Largest node displacement over the window: one fixed drawing scale, so the motion is to scale in time. */
+const scaleCache = {};
+function windowMax() {
+  const key = S.mode + S.qty;
+  if (scaleCache[key] != null) return scaleCache[key];
+  let m = 0;
+  const step = Math.max(1, Math.floor(NT / 600));
+  for (let k = 0; k < NT; k += step) for (const [, n] of nodeVectors(k)) m = Math.max(m, Math.hypot(...n.u));
+  for (const e of D.events) for (const [, n] of nodeVectors(e.i)) m = Math.max(m, Math.hypot(...n.u));
+  return (scaleCache[key] = m);
+}
+
+// ---------- formatting ----------
+const unitOf = () => S.qty === "acc" ? D.meta.units : "mm";
+function fmtVal(v) {
+  if (S.qty === "acc") return v.toPrecision(3) + " " + D.meta.units;
+  const a = Math.abs(v);
+  if (a >= 1) return v.toPrecision(3) + " mm";
+  if (a >= 1e-3) return (v * 1e3).toPrecision(3) + " µm";
+  return (v * 1e6).toPrecision(3) + " nm";
+}
+const fmtT = (t) => t.toFixed(4) + " s";
+document.querySelectorAll(".unit").forEach(e => e.textContent = D.meta.units);
+
+// ---------- canvas helpers ----------
+function fitCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [ctx, w, h];
+}
+function hexRgb(h) { const v = parseInt(h.replace("#", ""), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+function ramp(t) {
+  const stops = [hexRgb(css("--ramp-lo")), hexRgb(css("--ramp-mid")), hexRgb(css("--ramp-hi"))];
+  t = Math.min(Math.max(t, 0), 1) * 2;
+  const i = Math.min(Math.floor(t), 1), u = t - i;
+  const c = stops[i].map((v, j) => Math.round(v + (stops[i + 1][j] - v) * u));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// ---------- 3D view ----------
+const cv3 = document.getElementById("view3d");
+const nodeById = new Map(D.nodes.map(n => [n.id, n]));
+const ext = (() => {
+  const xs = D.nodes.map(n => [n.x, n.y, n.z]);
+  const lo = [0, 1, 2].map(a => Math.min(...xs.map(p => p[a])));
+  const hi = [0, 1, 2].map(a => Math.max(...xs.map(p => p[a])));
+  const c = lo.map((v, a) => (v + hi[a]) / 2);
+  const size = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), 1e-9);
+  return { c, size };
+})();
+function project(p, w, h) {
+  const x = p[0] - ext.c[0], y = p[1] - ext.c[1], z = p[2] - ext.c[2];
+  const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+  const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+  const up = y1 * sp + z * cp, depth = y1 * cp - z * sp;
+  const s = 0.85 * Math.min(w, h) / ext.size * S.zoom;
+  return [w / 2 + s * x1, h / 2 - s * up, depth];
+}
+function draw3d() {
+  const vec = nodeVectors(S.k);
+  const big = windowMax();
+  const [ctx, w, h] = fitCanvas(cv3);
+  ctx.clearRect(0, 0, w, h);
+  const amp = big > 0 ? 0.12 * ext.size * S.gain / big : 0;
+  const pos = new Map(), pos0 = new Map();
+  let mx = 0, mxAt = null;
+  for (const n of D.nodes) {
+    const v = vec.get(n.id);
+    v.mag = Math.hypot(...v.u);
+    if (v.measured && !(n.base && HAS_CTRL) && v.mag > mx) { mx = v.mag; mxAt = n.id; }
+    const p0 = [n.x, n.y, n.z];
+    pos0.set(n.id, project(p0, w, h));
+    pos.set(n.id, project(p0.map((x, a) => x + amp * v.u[a]), w, h));
+  }
+  ctx.strokeStyle = css("--ghost"); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  for (const [a, b] of D.lines) { const A = pos0.get(a), B = pos0.get(b); if (A && B) { ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); } }
+  ctx.stroke(); ctx.setLineDash([]);
+  const segs = D.lines.filter(([a, b]) => pos.has(a) && pos.has(b))
+    .map(([a, b]) => ({ a, b, d: (pos.get(a)[2] + pos.get(b)[2]) / 2 }))
+    .sort((p, q) => q.d - p.d);
+  ctx.lineCap = "round";
+  for (const sg of segs) {
+    const A = pos.get(sg.a), B = pos.get(sg.b);
+    const na = nodeById.get(sg.a), nb = nodeById.get(sg.b);
+    const ua = vec.get(sg.a), ub = vec.get(sg.b);
+    const isBase = na.base && nb.base && HAS_CTRL;
+    ctx.strokeStyle = isBase ? css("--base") : (!ua.measured || !ub.measured) ? css("--text-muted") : ramp(big ? (ua.mag + ub.mag) / 2 / big : 0);
+    ctx.lineWidth = isBase ? 1.5 : 2.5;
+    ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+  }
+  const surf = css("--surface-1");
+  for (const n of D.nodes) {
+    const P = pos.get(n.id), v = vec.get(n.id);
+    const table = n.base && HAS_CTRL;
+    ctx.beginPath(); ctx.arc(P[0], P[1], table ? 2.5 : 4, 0, 2 * Math.PI);
+    ctx.fillStyle = table ? css("--base") : v.measured ? ramp(big ? v.mag / big : 0) : css("--text-muted");
+    ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = surf; ctx.stroke();
+    if (S.labels && !table) {
+      ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText(String(n.id), P[0] + 6, P[1] - 6);
+    }
+  }
+  drawTriad(ctx, w, h);
+  document.getElementById("rT").textContent = fmtT(D.t[S.k]);
+  document.getElementById("rMax").textContent = fmtVal(mx);
+  document.getElementById("rMaxAt").textContent = mxAt != null ? "at node " + mxAt : "";
+  document.getElementById("rScale").textContent = fmtVal(big);
+}
+function drawTriad(ctx, w, h) {
+  const o = [44, h - 40], L = 26;
+  const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+  const axes = [["X", [1, 0, 0]], ["Y", [0, 1, 0]], ["Z", [0, 0, 1]]];
+  ctx.font = "11px system-ui, sans-serif"; ctx.lineWidth = 1.5;
+  for (const [name, v] of axes) {
+    const x1 = v[0] * cy - v[1] * sy, y1 = v[0] * sy + v[1] * cy, up = y1 * sp + v[2] * cp;
+    const ex = o[0] + L * x1, ey = o[1] - L * up;
+    ctx.strokeStyle = css("--text-secondary"); ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = css("--text-secondary"); ctx.fillText(name, ex + (x1 >= 0 ? 3 : -10), ey - 3);
+  }
+}
+
+// ---------- time plot ----------
+const PAD = { l: 60, r: 12, t: 8, b: 22 };
+const tLo = D.t[0], tHi = D.t[NT - 1] > tLo ? D.t[NT - 1] : tLo + 1;
+const xOf = (t, w) => PAD.l + (t - tLo) / (tHi - tLo) * (w - PAD.l - PAD.r);
+const tOfX = (x, w) => tLo + (x - PAD.l) / (w - PAD.l - PAD.r) * (tHi - tLo);
+function kOfT(t) { let lo = 0, hi = NT - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (D.t[m] < t) lo = m; else hi = m; } return Math.abs(D.t[lo] - t) <= Math.abs(D.t[hi] - t) ? lo : hi; }
+function niceTicks(lo, hi, n) {
+  const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(+v.toPrecision(12));
+  return out;
+}
+let histY = null;
+function drawHist() {
+  const cv = document.getElementById("hist");
+  const [ctx, w, h] = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const v = viewArrays(S.mode, S.qty), nrm = normCurve();
+  let top = 0;
+  for (let k = 0; k < NT; k++) top = Math.max(top, nrm[k]);
+  top = top > 0 ? top * 1.05 : 1;
+  const bot = -top;
+  histY = (y) => PAD.t + (top - Math.min(Math.max(y, bot), top)) / (top - bot) * (h - PAD.t - PAD.b);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1; ctx.fillStyle = css("--text-muted"); ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const y of niceTicks(bot, top, 6)) { const py = histY(y); ctx.beginPath(); ctx.moveTo(PAD.l, py); ctx.lineTo(w - PAD.r, py); ctx.stroke(); ctx.fillText(y.toPrecision(3), PAD.l - 6, py); }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const t of niceTicks(tLo, tHi, 8)) { const x = xOf(t, w); ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, h - PAD.b); ctx.stroke(); ctx.fillText(String(t), x, h - PAD.b + 4); }
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  const line = (arr) => { ctx.beginPath(); for (let k = 0; k < NT; k++) { const x = xOf(D.t[k], w), y = histY(arr[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); };
+  ctx.lineWidth = 1; ctx.strokeStyle = css("--channel");
+  for (const c of resp) line(v[c]);
+  if (S.selCh >= 0) { ctx.lineWidth = 1.5; ctx.strokeStyle = css("--series-2"); line(v[S.selCh]); }
+  ctx.lineWidth = 2; ctx.strokeStyle = css("--series-1"); line(nrm);
+  ctx.textAlign = "center";
+  D.events.forEach((e, i) => {
+    const x = xOf(D.t[e.i], w), y = histY(nrm[e.i]);
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * Math.PI); ctx.fillStyle = css("--series-1"); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
+    ctx.fillStyle = css("--text-secondary"); ctx.fillText(String(i + 1), x, y - 8);
+  });
+  ctx.textAlign = "left";
+  const what = { abs: "Absolute", rel: "Relative to table", el: "Elastic (rigid body removed)" }[S.mode];
+  document.getElementById("histTitle").textContent = `${what} ${S.qty === "acc" ? "acceleration" : "displacement"}, ${unitOf()}, vs. time (s)`;
+}
+let hoverX = null;
+function drawOverlay() {
+  const cv = document.getElementById("histOv");
+  const [ctx, w, h] = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const xs = xOf(D.t[S.k], w);
+  ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(xs, PAD.t); ctx.lineTo(xs, h - PAD.b); ctx.stroke();
+  if (hoverX != null && hoverX >= PAD.l && hoverX <= w - PAD.r) {
+    ctx.strokeStyle = css("--text-muted"); ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(hoverX, PAD.t); ctx.lineTo(hoverX, h - PAD.b); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+(() => {
+  const ov = document.getElementById("histOv"), tip = document.getElementById("histTip");
+  ov.addEventListener("mousemove", (e) => {
+    const r = ov.getBoundingClientRect(); hoverX = e.clientX - r.left;
+    if (hoverX < PAD.l || hoverX > r.width - PAD.r) { tip.style.display = "none"; drawOverlay(); return; }
+    const k = kOfT(tOfX(hoverX, r.width));
+    tip.innerHTML = `<b>${fmtT(D.t[k])}</b> · norm ${esc(fmtVal(normCurve()[k]))}` +
+      (S.selCh >= 0 ? ` · ${esc(D.ch[S.selCh].name)} ${esc(fmtVal(viewArrays(S.mode, S.qty)[S.selCh][k]))}` : "");
+    tip.style.display = "block";
+    tip.style.left = Math.min(hoverX + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "6px";
+    drawOverlay();
+  });
+  ov.addEventListener("mouseleave", () => { hoverX = null; tip.style.display = "none"; drawOverlay(); });
+  ov.addEventListener("click", (e) => {
+    const r = ov.getBoundingClientRect(), x = e.clientX - r.left;
+    let k = kOfT(tOfX(x, r.width));
+    for (const ev of D.events) if (Math.abs(xOf(D.t[ev.i], r.width) - x) < 6) k = ev.i;
+    select(k);
+  });
+})();
+
+// ---------- table, events ----------
+function dirLabel(d) {
+  const names = ["X", "Y", "Z"];
+  for (let a = 0; a < 3; a++) if (Math.abs(Math.abs(d[a]) - 1) < 1e-6) return (d[a] > 0 ? "+" : "−") + names[a];
+  return d.map(v => v.toFixed(2)).join(" ");
+}
+function updateTable() {
+  const va = viewArrays(S.mode, "acc"), vd = viewArrays(S.mode, "disp");
+  document.getElementById("tbody").innerHTML = D.ch.map((ch, c) =>
+    `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${CTRLS.includes(c) ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
+    `<td>${va[c][S.k].toPrecision(4)}</td><td>${vd[c][S.k].toPrecision(4)}</td></tr>`).join("");
+}
+document.getElementById("tbody").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr"); if (!tr) return;
+  const c = +tr.dataset.c;
+  S.selCh = (S.selCh === c || !resp.includes(c)) ? -1 : c;
+  document.getElementById("keySel").style.display = S.selCh >= 0 ? "" : "none";
+  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.ch[S.selCh].name : "";
+  updateTable(); drawHist();
+});
+function renderEvents() {
+  const el = document.getElementById("events");
+  if (!D.events.length) { el.innerHTML = '<div class="hint">No events: the window holds no local maximum of the deflection.</div>'; return; }
+  el.innerHTML = D.events.map((e, i) =>
+    `<button class="peak${e.i === S.k ? " on" : ""}" data-k="${e.i}"><span class="n">${i + 1}</span><span class="f">${fmtT(e.t)}</span>` +
+    `<span class="s">${esc(fmtLenMm(e.norm))}</span></button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => select(+b.dataset.k)));
+}
+function fmtLenMm(v) { const a = Math.abs(v); return a >= 1 ? v.toPrecision(3) + " mm" : a >= 1e-3 ? (v * 1e3).toPrecision(3) + " µm" : (v * 1e6).toPrecision(3) + " nm"; }
+const slider = document.getElementById("tslider");
+slider.max = String(NT - 1);
+slider.oninput = (e) => { S.playing = false; playBtn.textContent = "Play"; select(+e.target.value); };
+function select(k) {
+  S.k = Math.min(Math.max(k, 0), NT - 1);
+  S.tPlay = D.t[S.k];
+  slider.value = String(S.k);
+  renderEvents(); updateTable(); drawOverlay(); draw3d();
+}
+
+// ---------- controls ----------
+function setMode(mode) {
+  S.mode = mode;
+  document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+  updateTable(); drawHist(); drawOverlay(); draw3d();
+}
+function setQty(q) {
+  S.qty = q;
+  document.querySelectorAll("[data-qty]").forEach(b => b.classList.toggle("on", b.dataset.qty === q));
+  drawHist(); drawOverlay(); draw3d();
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll("[data-qty]").forEach(b => b.onclick = () => setQty(b.dataset.qty));
+if (!HAS_CTRL) {
+  document.querySelectorAll('[data-mode="rel"], [data-mode="el"]').forEach(b => {
+    b.disabled = true;
+    b.title = "Needs a role=control (shaker table) channel; this test has a reference channel only";
+  });
+  document.getElementById("viewHint").style.display = "none";
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
+document.getElementById("eventHint").textContent =
+  `Instants of largest ${D.meta.event_view} displacement (channel norm over the response channels), at least ${(D.meta.min_spacing * 1e3).toPrecision(3)} ms apart.`;
+const playBtn = document.getElementById("play");
+function togglePlay() {
+  S.playing = !S.playing;
+  if (S.playing && S.k >= NT - 1) select(0);
+  if (!S.playing) { renderEvents(); updateTable(); }  // playback skips these per frame
+  playBtn.textContent = S.playing ? "Pause" : "Play";
+}
+playBtn.onclick = togglePlay;
+const speedTxt = document.getElementById("speedTxt");
+function setRate(v) { S.rate = 10 ** v; speedTxt.textContent = S.rate >= 0.1 ? S.rate.toFixed(2) + "×" : S.rate.toPrecision(2) + "×"; }
+document.getElementById("speed").oninput = (e) => setRate(+e.target.value);
+setRate(-2);
+document.getElementById("gain").oninput = (e) => { S.gain = +e.target.value; draw3d(); };
+document.getElementById("labels").onchange = (e) => { S.labels = e.target.checked; draw3d(); };
+const VIEWS = { iso: [-35, 22], xy: [0, 90], xz: [0, 0], yz: [-90, 0] };
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+  const [y, p] = VIEWS[b.dataset.view];
+  S.yaw = y * Math.PI / 180; S.pitch = p * Math.PI / 180; S.zoom = 1;
+  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x === b));
+  draw3d();
+});
+let drag = null;
+cv3.addEventListener("pointerdown", (e) => { drag = [e.clientX, e.clientY, S.yaw, S.pitch]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
+cv3.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  S.yaw = drag[2] + (e.clientX - drag[0]) * 0.01;
+  S.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, drag[3] + (e.clientY - drag[1]) * 0.01));
+  document.querySelectorAll("[data-view]").forEach(x => x.classList.remove("on"));
+  draw3d();
+});
+cv3.addEventListener("pointerup", () => { drag = null; cv3.classList.remove("drag"); });
+cv3.addEventListener("wheel", (e) => { e.preventDefault(); S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); draw3d(); }, { passive: false });
+cv3.addEventListener("dblclick", () => document.querySelector('[data-view="iso"]').click());
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") { select(S.k + 1); e.preventDefault(); }
+  else if (e.key === "ArrowLeft") { select(S.k - 1); e.preventDefault(); }
+  else if (e.key === " ") { togglePlay(); e.preventDefault(); }
+});
+
+// ---------- meta + loop ----------
+const m = D.meta;
+document.getElementById("meta").textContent =
+  `${m.title} · ${HAS_CTRL ? "input along " + ["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)] + (CTRLS.length > 1 ? ` (${CTRLS.length} controls, table = their average)` : "") : "no control: absolute view only"} · ` +
+  `fs ${m.fs} Hz · window ${m.window[0]}–${m.window[1]} s · high-pass ${m.hp} Hz` + (m.lp ? ` · low-pass ${m.lp} Hz` : "") +
+  ` · baseline ${m.baseline} s` + (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.n_samples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
+
+function redrawAll() { drawHist(); drawOverlay(); draw3d(); }
+window.addEventListener("resize", redrawAll);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawAll);
+let last = performance.now();
+function tick(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (S.playing) {
+    S.tPlay += dt * S.rate;
+    if (S.tPlay >= D.t[NT - 1]) { S.playing = false; playBtn.textContent = "Play"; select(NT - 1); return requestAnimationFrame(tick); }
+    const k = kOfT(S.tPlay);
+    if (k !== S.k) { S.k = k; slider.value = String(k); drawOverlay(); draw3d(); }
+  }
+  requestAnimationFrame(tick);
+}
+select(S.k); redrawAll(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

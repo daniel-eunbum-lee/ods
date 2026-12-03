@@ -1,0 +1,477 @@
+"""Time-domain (transient) ODS: filter and integration, views, events, export, viewer and CLI.
+
+Accuracy is checked two ways:
+* an SDOF under a half-sine base pulse, against an ODE solve that shares no code with the FFT
+  path (the ODE set-up is itself checked against the closed-form undamped in-pulse response);
+* the synthetic box under a half-sine, against the modal truth (no filtering, no integration).
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+import scipy.integrate
+
+import ods.transient as transient
+from ods import G0
+from ods.__main__ import main
+from ods.io import load_test
+from ods.shapes import mac
+from ods.synth import build_box_model, half_sine, simulate_shock, write_test
+from ods.transient import (
+    export_transient,
+    find_events,
+    freq_filter,
+    integrate_and_filter,
+    run_transient,
+    taper,
+)
+from ods.viewer import build_transient_viewer
+
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE = Path(transient.__file__).with_name("transient_viewer_template.html")
+
+
+@pytest.fixture(scope="module")
+def shock(tmp_path_factory):
+    """(folder, sim) of the synthetic box under an 11 ms, 20 g half-sine, with sensor noise."""
+    d = tmp_path_factory.mktemp("shock") / "box"
+    model = build_box_model()
+    sim = simulate_shock(model)
+    write_test(d, model, sim)
+    return d, sim
+
+
+@pytest.fixture(scope="module")
+def shock_clean(tmp_path_factory):
+    """The same shock without sensor noise: isolates the filter and integration error."""
+    d = tmp_path_factory.mktemp("shock") / "clean"
+    model = build_box_model()
+    sim = simulate_shock(model, noise_asd=0.0)
+    write_test(d, model, sim)
+    return d, sim
+
+
+# ---------- filter, taper, integration ----------
+
+
+def test_freq_filter_is_a_zero_phase_band_pass():
+    fs, nfft = 1000.0, 4096
+    f = np.fft.rfftfreq(nfft, 1 / fs)
+    H = freq_filter(nfft, fs, hp=10.0, lp=200.0)
+    assert H.dtype.kind == "f" and H[0] == 0.0  # real gain: no phase; DC removed
+    k_hp, k_lp, k_mid = (int(np.argmin(np.abs(f - v))) for v in (10.0, 200.0, 50.0))
+    assert H[k_hp] == pytest.approx(1 / np.sqrt(2), abs=0.01)  # -3 dB at each corner
+    assert H[k_lp] == pytest.approx(1 / np.sqrt(2), abs=0.01)
+    assert H[k_mid] == pytest.approx(1.0, abs=1e-3)
+    assert np.all(freq_filter(nfft, fs, hp=10.0) <= 1.0)
+
+
+def test_taper_rises_over_two_percent_at_each_end():
+    w = taper(1000)
+    assert w[0] > 0 and w[19] < 1 and np.all(w[20:980] == 1) and w[-1] == w[0]
+    assert np.allclose(w[:20], w[::-1][:20])
+
+
+def test_sine_displacement_amplitude_and_sign():
+    """1 g at 50 Hz is g0 / (2 pi 50)^2 = 99.36 um, opposite in sign to the acceleration."""
+    fs = 5120.0
+    t = np.arange(int(4 * fs)) / fs
+    a = np.sin(2 * np.pi * 50 * t)
+    acc, disp = integrate_and_filter(a[:, None], fs, hp=2.0, units="g")
+    mid = slice(int(1 * fs), int(3 * fs))
+    basis = np.column_stack([np.sin(2 * np.pi * 50 * t[mid]), np.cos(2 * np.pi * 50 * t[mid])])
+    (s, c), *_ = np.linalg.lstsq(basis, disp[mid, 0], rcond=None)
+    expected_mm = G0 / (2 * np.pi * 50) ** 2 * 1e3
+    assert expected_mm == pytest.approx(0.09936, rel=1e-4)
+    assert s == pytest.approx(-expected_mm, rel=2e-3)  # x = -a / w^2: in antiphase
+    assert abs(c) < 1e-3 * expected_mm
+    assert np.max(np.abs(acc[mid, 0] - a[mid])) < 1e-3  # 50 Hz is in the pass band
+    _, disp_si = integrate_and_filter(a[:, None], fs, hp=2.0, units="m/s^2")
+    assert np.max(np.abs(disp_si[mid] * G0 - disp[mid])) < 1e-9  # g -> m/s^2 conversion only
+
+
+def test_baseline_removes_an_offset_before_integration():
+    """A constant offset would integrate into a parabola; the pre-event mean removes it."""
+    fs = 2048.0
+    t = np.arange(int(2 * fs)) / fs
+    pulse = half_sine(t, 0.5, 0.011, 10.0)
+    _, clean = integrate_and_filter(pulse[:, None], fs, hp=2.0, n_baseline=200)
+    _, offset = integrate_and_filter((pulse + 0.3)[:, None], fs, hp=2.0, n_baseline=200)
+    assert np.max(np.abs(offset - clean)) < 1e-9 * np.max(np.abs(clean)) + 1e-12
+
+
+# ---------- analytic benchmark: SDOF under a half-sine base pulse ----------
+
+FN, ZETA, WIDTH, PEAK, START = 100.0, 0.05, 0.011, 20.0, 0.1
+
+
+def _sdof_reference(fs: float, duration: float, zeta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(t, base accel g, relative displacement m) from an ODE solve of z'' + 2 zeta wn z' + wn^2 z = -a_b."""
+    t = np.arange(int(round(duration * fs))) / fs
+    wn = 2 * np.pi * FN
+
+    def rhs(tt, y):
+        return [y[1], -half_sine(tt, START, WIDTH, PEAK) * G0 - 2 * zeta * wn * y[1] - wn**2 * y[0]]
+
+    sol = scipy.integrate.solve_ivp(rhs, (0, t[-1]), [0.0, 0.0], t_eval=t, rtol=1e-10, atol=1e-14, max_step=1 / fs)
+    assert sol.success
+    return t, half_sine(t, START, WIDTH, PEAK), sol.y
+
+
+def test_sdof_reference_matches_the_undamped_closed_form():
+    """In the pulse, undamped: z = -A g0 / (wn^2 - W^2) (sin W t - (W/wn) sin wn t), W = pi / width."""
+    fs = 20480.0
+    t, _, y = _sdof_reference(fs, 0.13, zeta=0.0)
+    wn, W = 2 * np.pi * FN, np.pi / WIDTH
+    tau = t - START
+    inside = (tau >= 0) & (tau <= WIDTH)
+    exact = -PEAK * G0 / (wn**2 - W**2) * (np.sin(W * tau[inside]) - W / wn * np.sin(wn * tau[inside]))
+    assert np.max(np.abs(y[0][inside] - exact)) < 1e-7 * np.max(np.abs(exact))
+
+
+def test_sdof_half_sine_relative_displacement_matches_ode(record_metric):
+    fs = 20480.0
+    t, base, y = _sdof_reference(fs, 1.0, ZETA)
+    wn = 2 * np.pi * FN
+    z_mm = y[0] * 1e3
+    # Absolute acceleration = z'' + a_b, which the equation of motion gives as -2 zeta wn z' - wn^2 z.
+    a_abs = (-2 * ZETA * wn * y[1] - wn**2 * y[0]) / G0  # g
+    data = np.column_stack([base, a_abs])
+    for hp, limit in ((0.1, 0.01), (1.0, 0.015)):
+        # At hp 0.1 Hz on 1 s the corner is below the bin spacing: this checks the integration itself.
+        _, disp = integrate_and_filter(data, fs, hp=hp, units="g", n_baseline=int(0.05 * fs))
+        rel = disp[:, 1] - disp[:, 0]
+        peak_err = abs(np.max(np.abs(rel)) / np.max(np.abs(z_mm)) - 1)
+        hist_err = np.max(np.abs(rel - z_mm)) / np.max(np.abs(z_mm))
+        record_metric(f"sdof_halfsine_peak_error_hp{hp:g}", peak_err, limit, units="fraction")
+        record_metric(f"sdof_halfsine_history_error_hp{hp:g}", hist_err, 0.02, units="fraction of peak")
+        assert peak_err < limit, f"hp {hp} Hz: peak relative displacement off by {peak_err:.2%}"
+        assert hist_err < 0.02
+    assert np.max(np.abs(z_mm)) == pytest.approx(0.789, rel=0.01)  # magnitude sanity: ~0.8 mm
+
+
+# ---------- the synthetic box against its modal truth ----------
+
+
+def test_box_shock_matches_the_noise_free_truth(shock_clean, record_metric):
+    """Without noise and with a low high-pass, the pipeline reproduces the truth to < 0.5 % FS."""
+    d, sim = shock_clean
+    test = load_test(d)
+    with pytest.warns(UserWarning, match="shorter than 2/hp"):  # a negligible high-pass, on purpose
+        res = run_transient(test, hp=0.1)
+    u = sim["shock"]["u_rel"]  # (N, 3n): channels are axis-aligned triaxes in DOF order
+    resp = test.responses
+    err_rel = np.max(np.abs(res.disp_rel[:, resp] - u)) / np.max(np.abs(u))
+    el = u @ res.rigid_R.T
+    err_el = np.max(np.abs(res.disp_el[:, resp] - el)) / np.max(np.abs(el))
+    record_metric("box_shock_rel_disp_error", err_rel, 0.005, units="fraction of full scale")
+    record_metric("box_shock_elastic_disp_error", err_el, 0.005, units="fraction of full scale")
+    assert err_rel < 0.005 and err_el < 0.005
+    assert np.max(np.abs(res.disp_rel[:, test.control])) < 1e-9  # the table relative to itself
+
+
+def test_box_shock_event_shapes_with_sensor_noise(shock, record_metric):
+    """With noise the high-pass must sit well above the noise integration: at 10 Hz the elastic
+    shapes at the events match the truth (MAC >= 0.99) and the first event is the true peak."""
+    d, sim = shock
+    test = load_test(d)
+    res = run_transient(test, hp=10.0)
+    resp = test.responses
+    el = sim["shock"]["u_rel"] @ res.rigid_R.T
+    assert len(res.events) == 5
+    true_peak = int(np.argmax(np.linalg.norm(el, axis=1)))
+    assert abs(res.events[0].index - true_peak) <= 1
+    worst = min(mac(res.disp_el[e.index, resp], el[e.index]) for e in res.events[:3])
+    record_metric("box_shock_event_mac_elastic_min", worst, 0.99, op=">")
+    assert worst >= 0.99
+    assert all(res.events[i].norm_mm >= res.events[i + 1].norm_mm for i in range(len(res.events) - 1))
+
+
+# ---------- views ----------
+
+
+def _rigid_test(shock_dir: Path):
+    """The box channels driven by pure rigid motion: table along Z plus a sway and a rotation."""
+    test = load_test(shock_dir)
+    fs, n = test.fs, test.data.shape[0]
+    t = np.arange(n) / fs
+    b = half_sine(t, 0.1, 0.011, 20.0)
+    v = np.column_stack([half_sine(t, 0.12, 0.02, 3.0), -half_sine(t, 0.13, 0.03, 2.0), 0 * t])  # g
+    alpha = np.column_stack([0 * t, half_sine(t, 0.11, 0.025, 40.0), half_sine(t, 0.14, 0.02, -25.0)])  # g/m
+    pos = dict(zip(test.node_ids.tolist(), test.node_xyz))
+    data = np.zeros_like(test.data, dtype=float)
+    for c in range(data.shape[1]):
+        d = test.channel_dirs[c]
+        if c == test.control:
+            data[:, c] = b * (d @ test.excitation_axis)
+        else:
+            p = pos[int(test.channel_nodes[c])]
+            acc = b[:, None] * test.excitation_axis + v + np.cross(alpha, p)
+            data[:, c] = acc @ d
+    return dataclasses.replace(test, data=data), b
+
+
+def test_rigid_motion_has_no_elastic_part(shock):
+    test, b = _rigid_test(shock[0])
+    res = run_transient(test, hp=2.0)
+    resp = test.responses
+    assert np.max(np.abs(res.disp_rel[:, resp])) > 0.1  # there is relative (rigid) motion ...
+    assert np.max(np.abs(res.disp_el)) < 1e-9 * np.max(np.abs(res.disp_rel))  # ... and none of it is elastic
+    assert np.max(np.abs(res.acc_el)) < 1e-9 * np.max(np.abs(res.acc_rel))
+    assert np.allclose(res.table_acc, res.acc[:, test.control])
+
+
+@pytest.mark.parametrize("direction", [(0.0, 0.0, -1.0), (0.6, 0.0, 0.8)], ids=["inverted", "skewed"])
+def test_inverted_or_skewed_control_gives_the_same_views(shock, direction):
+    """A control mounted upside down or tilted reads g = d.e of the table; dividing by g undoes it."""
+    test = load_test(shock[0])
+    ref = run_transient(test)
+    d = np.array(direction)
+    g = d @ test.excitation_axis
+    data = test.data.astype(float).copy()
+    data[:, test.control] *= g
+    dirs = test.channel_dirs.copy()
+    dirs[test.control] = d
+    res = run_transient(dataclasses.replace(test, data=data, channel_dirs=dirs))
+    for name in ("disp_rel", "disp_el", "acc_rel", "table_disp"):
+        a, r = getattr(res, name), getattr(ref, name)
+        assert np.max(np.abs(a - r)) < 1e-6 * np.max(np.abs(r)), name
+    assert [e.index for e in res.events] == [e.index for e in ref.events]
+
+
+@pytest.mark.parametrize("scheme", ["average", "max"])
+def test_several_controls_use_their_gain_corrected_average(shock, scheme):
+    """A second, inverted copy of the control gives the same table and views under either scheme."""
+    test = load_test(shock[0])
+    ref = run_transient(test)
+    c = test.control
+    data = np.column_stack([test.data, -test.data[:, c]])
+    t2 = dataclasses.replace(
+        test,
+        data=data,
+        channel_names=test.channel_names + ["CTRL2"],
+        channel_nodes=np.append(test.channel_nodes, test.channel_nodes[c]),
+        channel_dirs=np.vstack([test.channel_dirs, -test.channel_dirs[c]]),
+        controls=np.array([c, data.shape[1] - 1]),
+        control_scheme=scheme,
+    )
+    res = run_transient(t2)
+    assert np.allclose(res.table_disp, ref.table_disp, rtol=0, atol=1e-9 * np.max(np.abs(ref.table_disp)))
+    assert np.allclose(res.disp_el[:, : ref.disp_el.shape[1]], ref.disp_el, atol=1e-9 * np.max(np.abs(ref.disp_el)))
+
+
+def _field(test):
+    """The box test without the table channel, a top-corner Z sensor marked as the reference."""
+    keep = [i for i in range(len(test.channel_names)) if i != test.control]
+    names = [test.channel_names[i] for i in keep]
+    return dataclasses.replace(
+        test,
+        data=test.data[:, keep],
+        channel_names=names,
+        channel_nodes=test.channel_nodes[keep],
+        channel_dirs=test.channel_dirs[keep],
+        control=None,
+        reference=names.index("N5Z"),
+        controls=np.array([], dtype=int),
+        excitation_axis=None,
+    )
+
+
+def test_field_data_gives_the_absolute_view_only(shock, tmp_path):
+    test = load_test(shock[0])
+    field = _field(test)
+    res = run_transient(field)
+    assert res.acc_rel is None and res.disp_el is None and res.rigid_R is None and res.table_acc is None
+    assert res.event_view == "absolute" and res.events
+    shaker = run_transient(test)
+    keep = [i for i in range(len(test.channel_names)) if i != test.control]
+    assert np.allclose(res.disp, shaker.disp[:, keep])  # absolute motion does not depend on the roles
+    export_transient(res, tmp_path)
+    z = np.load(tmp_path / "transient_results.npz")
+    assert not {"acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_R"} & set(z.files)
+    assert str(z["reference_role"]) == "reference"
+    head = (tmp_path / "transient_events.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert "elastic" not in head and "rel" not in head
+    data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html"))
+    assert data["meta"]["control"] == -1 and "tableAcc" not in data and data["rigidR"] == []
+
+
+# ---------- events ----------
+
+
+def test_find_events_largest_first_and_spaced():
+    v = np.array([0, 1, 0, 5, 0, 0, 4, 4, 0, 3, 0, 0], dtype=float)
+    assert find_events(v, 10, 1) == [3, 6, 9, 1]  # a plateau counts once, at its start
+    assert find_events(v, 2, 1) == [3, 6]
+    assert find_events(v, 10, 3) == [3, 6, 9, 0][:3]  # 1 is within 3 samples of 3
+    assert find_events(v, 0, 1) == [] and find_events(np.zeros(5), 3, 1) == []
+    assert find_events(np.array([2.0, 1.0]), 3, 1) == []
+
+
+def test_window_sets_the_time_axis_and_keeps_the_events(shock):
+    test = load_test(shock[0])
+    full = run_transient(test, hp=10.0)
+    win = run_transient(test, t0=0.05, t1=0.6, hp=10.0)
+    assert win.t[0] == pytest.approx(0.05) and win.t.size == int(round(0.55 * test.fs))
+    assert win.window == pytest.approx((0.05, 0.6))
+    assert abs(win.events[0].t - full.events[0].t) <= 1 / test.fs
+
+
+# ---------- validation ----------
+
+
+def test_window_shorter_than_two_high_pass_periods_warns(shock, recwarn):
+    test = load_test(shock[0])
+    run_transient(test, hp=5.0)  # 1 s >= 2/5 s: no warning
+    assert not [w for w in recwarn if "2/hp" in str(w.message)]
+    with pytest.warns(UserWarning, match=r"shorter than 2/hp = 0.4 s"):
+        run_transient(test, t0=0.08, t1=0.2, hp=5.0)
+
+
+def test_cli_prints_the_short_window_warning_in_one_line(shock, tmp_path, capsys):
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--t0", "0.08", "--t1", "0.2"])
+    assert re.search(r"^ods: warning: The window \(0\.1\d* s\) is shorter than 2/hp = 0\.4 s", capsys.readouterr().err, re.M)
+    with pytest.raises(SystemExit, match="max-points must be >= 2"):
+        main(["transient", str(shock[0]), "--out", str(tmp_path / "p"), "--max-points", "1"])
+    assert not (tmp_path / "p").exists()  # refused before anything is written
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (dict(hp=0.0), "hp must be"),
+        (dict(hp=3000.0), "hp must be"),
+        (dict(hp=float("nan")), "hp must be"),
+        (dict(hp=10.0, lp=5.0), "lp must lie"),
+        (dict(lp=2560.0), "lp must lie"),
+        (dict(t0=0.5, t1=0.5), "Window must"),
+        (dict(t0=-0.1), "Window must"),
+        (dict(t1=2.0), "Window must"),
+        (dict(t0=0.5, t1=0.51, hp=200.0), "at least 64"),
+        (dict(baseline=-1.0), "baseline must"),
+        (dict(baseline=5.0), "baseline must"),
+        (dict(n_events=-1), "n_events must"),
+        (dict(min_spacing=-0.1), "min_spacing must"),
+    ],
+)
+def test_bad_options_are_rejected(shock, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        run_transient(load_test(shock[0]), **kwargs)
+
+
+def test_constant_control_and_perpendicular_control_are_rejected(shock):
+    test = load_test(shock[0])
+    data = test.data.copy()
+    data[:, test.control] = 0.0
+    with pytest.raises(ValueError, match="is constant"):
+        run_transient(dataclasses.replace(test, data=data))
+    dirs = test.channel_dirs.copy()
+    dirs[test.control] = [1.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match="deg from the excitation"):
+        run_transient(dataclasses.replace(test, channel_dirs=dirs))
+
+
+def test_too_large_a_window_is_refused_before_allocating(shock, monkeypatch):
+    monkeypatch.setattr(transient, "MAX_TIME_DATA_BYTES", 1000)
+    with pytest.raises(ValueError, match="choose a shorter window"):
+        run_transient(load_test(shock[0]))
+
+
+# ---------- export ----------
+
+
+def test_export_writes_every_view_and_safe_csv(shock, tmp_path):
+    test = load_test(shock[0])
+    names = list(test.channel_names)
+    names[1] = '=HYPERLINK("x"),1'
+    res = run_transient(dataclasses.replace(test, channel_names=names), n_events=3)
+    paths = export_transient(res, tmp_path, max_points=1000)
+    assert {p.name for p in paths} == {"transient_results.npz", "transient_events.csv", "transient_time_histories.csv"}
+    z = np.load(tmp_path / "transient_results.npz")
+    assert {"t", "acc", "disp_mm", "acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_R", "table_acc", "event_t"} <= set(z.files)
+    assert np.array_equal(z["disp_elastic_mm"], res.disp_el) and float(z["hp"]) == res.hp and np.isnan(z["lp"])
+    rows = (tmp_path / "transient_events.csv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 1 + 3 * test.responses.size
+    assert rows[0].split(",")[-1] == "disp_elastic_mm"
+    assert any(r.split(",")[0] == "1" and "\"'=HYPERLINK(\"\"x\"\"),1\"" in r for r in rows)  # quoted and defused
+    hist = np.loadtxt(tmp_path / "transient_time_histories.csv", delimiter=",", skiprows=1)
+    assert hist.shape[0] <= 1000 + 3 and hist.shape[1] == 1 + test.responses.size
+    assert all(np.min(np.abs(hist[:, 0] - et)) < 1e-8 for et in z["event_t"])  # event samples are kept
+
+
+# ---------- viewer ----------
+
+
+def _viewer_data(path: Path) -> dict:
+    html = path.read_text(encoding="utf-8")
+    block = re.search(r'<script id="ods-data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    assert not re.search(r"[<>&]", block)
+    return json.loads(block)
+
+
+def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
+    test = load_test(shock[0])
+    res = run_transient(test)
+    data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html", title="<i>t</i>", max_points=500))
+    assert data["meta"]["title"] == "<i>t</i>" and data["meta"]["step"] == int(np.ceil(res.t.size / 500))
+    assert len(data["t"]) <= 500 + len(res.events)
+    for e, ev in zip(res.events, data["events"]):
+        assert data["t"][ev["i"]] == pytest.approx(e.t, abs=1e-9)
+        el = np.array(data["disp"])[res.test.responses, ev["i"]] - np.array(data["tableDisp"])[ev["i"]] * (
+            res.test.channel_dirs[res.test.responses] @ res.test.excitation_axis
+        )
+        assert np.linalg.norm(np.array(data["rigidR"]) @ el) == pytest.approx(e.norm_mm, rel=1e-3)  # what the page computes
+    assert len(data["acc"]) == len(test.channel_names) and data["meta"]["control"] == test.control
+
+
+def test_transient_viewer_csp_allows_only_its_own_script():
+    template = TEMPLATE.read_bytes()
+    assert b"\r" not in template
+    html = template.decode("utf-8")
+    declared = re.search(r"script-src 'sha256-([A-Za-z0-9+/=]+)'", html).group(1)
+    script = re.search(r"<script>(.*?)</script>", html, re.S).group(1)
+    actual = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode()
+    assert declared == actual, f"script changed: set script-src 'sha256-{actual}' in both transient viewer templates"
+
+
+def test_matlab_transient_viewer_template_matches_python():
+    copy = ROOT / "matlab" / "toolbox" / "resources" / "transient_viewer_template.html"
+    if not copy.exists():
+        pytest.skip("MATLAB folder not present (e.g. an installed package)")
+    assert copy.read_bytes() == TEMPLATE.read_bytes()
+
+
+# ---------- command line ----------
+
+
+def test_cli_synth_shock_and_transient(tmp_path, capsys):
+    d, out = tmp_path / "s", tmp_path / "o"
+    main(["synth", "--shock", "--out", str(d), "--fs", "4096", "--duration", "0.5", "--pulse-ms", "6", "--peak", "50"])
+    assert "6 ms 50 g half-sine" in capsys.readouterr().out
+    assert "u_rel" in np.load(d / "truth.npz").files
+    main(["transient", str(d), "--out", str(out), "--hp", "10", "--n-events", "3", "--max-points", "800", "--title", "cli shock"])
+    text = capsys.readouterr().out
+    assert "3 events (elastic displacement)" in text and "high-pass 10 Hz" in text and "MAC el" in text
+    assert {p.name for p in out.iterdir()} == {"transient_results.npz", "transient_events.csv", "transient_time_histories.csv", "ods_transient_viewer.html"}
+    assert "cli shock" in (out / "ods_transient_viewer.html").read_text(encoding="utf-8")
+
+
+def test_cli_transient_reports_bad_options_in_one_line(shock, tmp_path):
+    with pytest.raises(SystemExit, match=r"ods: error: hp must be"):
+        main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--hp", "0"])
+
+
+def test_cli_transient_on_a_random_vibration_test_skips_the_truth_comparison(tmp_path, capsys):
+    d = tmp_path / "r"
+    main(["synth", "--out", str(d), "--fs", "1024", "--duration", "2"])
+    capsys.readouterr()
+    main(["transient", str(d), "--out", str(tmp_path / "o")])
+    assert "MAC el" not in capsys.readouterr().out  # random truth has no time history to compare

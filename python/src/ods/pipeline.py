@@ -32,6 +32,31 @@ class Results:
     ctrl_scale: np.ndarray | None = None
 
 
+def check_reference_signals(test: TestData) -> None:
+    """Raise if a control (or the field reference) is constant or not finite: nothing to reference to."""
+    for c in test.controls if test.has_control else [test.reference]:
+        if not np.std(test.data[:, c]) > 0:  # also catches NaN
+            role = "Control" if test.has_control else "Reference"
+            raise ValueError(f"{role} channel {test.channel_names[c]!r} is constant (or not finite): no reference signal")
+
+
+def control_gains(test: TestData) -> np.ndarray:
+    """g = d_c . e per control: what each control reads per unit table acceleration.
+
+    A control more than 60 deg off the excitation axis (|g| < 0.5) is rejected as a probable
+    setup error. Only call with a control (shaker test).
+    """
+    gains = test.channel_dirs[test.controls] @ test.excitation_axis
+    for c, g in zip(test.controls, gains):
+        if abs(g) < 0.5:
+            name = f"Control {test.channel_names[c]!r}" if test.controls.size > 1 else "Control"
+            raise ValueError(
+                f"{name} direction is {np.degrees(np.arccos(min(1.0, abs(g)))):.0f} deg from the excitation "
+                "axis; check its direction in channels.csv and excitation_axis in test.json"
+            )
+    return gains
+
+
 def run(
     test: TestData,
     df: float = 0.625,
@@ -40,10 +65,7 @@ def run(
     min_coh: float = 0.5,
 ) -> Results:
     ref = test.reference
-    for c in test.controls if test.has_control else [ref]:
-        if not np.std(test.data[:, c]) > 0:  # also catches NaN
-            role = "Control" if test.has_control else "Reference"
-            raise ValueError(f"{role} channel {test.channel_names[c]!r} is constant (or not finite): no reference signal")
+    check_reference_signals(test)
     if not df > 0:
         raise ValueError(f"df must be a positive frequency resolution (Hz), got {df!r}")
     nfft = nfft_for_resolution(test.fs, df)
@@ -61,14 +83,7 @@ def run(
     # H1 is referenced to what the control reads, (d_ctrl . e) * table acceleration. Rescale so
     # T is per unit table acceleration along e; otherwise an inverted (-Z) or skewed control
     # breaks the relative view and the base-node motion.
-    gains = test.channel_dirs[test.controls] @ test.excitation_axis
-    for c, g in zip(test.controls, gains):
-        if abs(g) < 0.5:
-            name = f"Control {test.channel_names[c]!r}" if test.controls.size > 1 else "Control"
-            raise ValueError(
-                f"{name} direction is {np.degrees(np.arccos(min(1.0, abs(g)))):.0f} deg from the excitation "
-                "axis; check its direction in channels.csv and excitation_axis in test.json"
-            )
+    gains = control_gains(test)
     gain = float(gains[list(test.controls).index(test.control)])
     # b = gain * a_table, so H1 against b is T_true / gain: multiply to get T per unit a_table.
     sp.T = sp.T * gain

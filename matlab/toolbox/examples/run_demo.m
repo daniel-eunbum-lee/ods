@@ -24,3 +24,10 @@ catch
 end
 [~, iPanel] = min(abs([res.peaks.f] - 283));
 ods.animateShape(res, res.peaks(iPanel).f, 'el');
+
+% Time-domain ODS of a shock: the short synthetic half-sine shared with the Python tests.
+shockDir = fullfile(matlabDir, '..', 'testdata', 'data', 'parity-shock');
+if exist(shockDir, 'dir')
+    shock = ods.processTransient(shockDir, fullfile(outDir, 'shock'), struct('hp', 10, 'title', 'Synthetic box, 20 g half-sine'));
+    ods.animateTransient(shock, 'el', 'disp');
+end

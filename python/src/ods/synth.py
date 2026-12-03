@@ -32,6 +32,8 @@ from pathlib import Path
 import numpy as np
 import scipy.linalg
 
+from . import G0
+
 AXES = {"X": np.array([1.0, 0.0, 0.0]), "Y": np.array([0.0, 1.0, 0.0]), "Z": np.array([0.0, 0.0, 1.0])}
 
 
@@ -212,6 +214,75 @@ def simulate(
     }
 
 
+def half_sine(t: np.ndarray, start: float, width: float, peak: float) -> np.ndarray:
+    """Half-sine pulse of ``peak`` amplitude lasting ``width`` s from ``start`` s (zero elsewhere)."""
+    t = np.asarray(t, dtype=float)
+    on = (t >= start) & (t <= start + width)
+    return np.where(on, peak * np.sin(np.pi * (t - start) / width), 0.0)
+
+
+def simulate_shock(
+    model: Model,
+    axis_name: str = "Z",
+    fs: float = 5120.0,
+    duration: float = 1.0,
+    pulse_ms: float = 11.0,
+    peak: float = 20.0,
+    start: float = 0.1,
+    noise_asd: float = 1e-8,
+    seed: int = 1,
+) -> dict:
+    """Simulate a half-sine shock on the table. Returns time data in g plus ground truth.
+
+    The response is the product of the pulse spectrum and T(f) on an FFT four times the record
+    length, so the causal response has decayed long before it would wrap round; the record is
+    then cut to ``duration`` (a real record ends while the unit may still ring, too). The truth
+    is the displacement relative to the table of every DOF, mm, from the modal formula
+    Z(w) = -sum_n phi_n Gamma_n / (w_n^2 - w^2 + 2j zeta_n w_n w) * A_b(w), which is finite at DC
+    (the static deflection), so it needs no integration and no filter.
+    """
+    rng = np.random.default_rng(seed)
+    axis = AXES[axis_name]
+    n = int(round(fs * duration))
+    if not (start >= 0 and pulse_ms > 0 and start + pulse_ms / 1e3 < duration):
+        raise ValueError("The pulse must start at or after 0 s and end before the record does")
+    nfft = 4 * n
+    t_full = np.arange(nfft) / fs
+    base_full = half_sine(t_full, start, pulse_ms / 1e3, peak)
+    B = np.fft.rfft(base_full)
+    f = np.fft.rfftfreq(nfft, 1 / fs)
+    w = 2 * np.pi * f
+
+    modes = solve_modes(model, axis)
+    r = influence_vector(len(model.node_ids), axis)
+    T = dof_transmissibility(modes, r, f)
+    dof_acc = np.fft.irfft(T * B[None, :], n=nfft, axis=1)[:, :n]  # (3n, N) absolute, g
+    wn = 2 * np.pi * modes.fn
+    Z = np.zeros((r.size, f.size), dtype=complex)
+    for k in range(wn.size):
+        Z -= np.outer(modes.phi[:, k] * modes.participation[k], 1.0 / (wn[k] ** 2 - w**2 + 2j * modes.zeta[k] * wn[k] * w))
+    u_rel = np.fft.irfft(Z * (B * G0 * 1e3)[None, :], n=nfft, axis=1)[:, :n]  # (3n, N) mm
+
+    channels: list[dict] = [{"channel": "CTRL", "node": 100, "direction": f"+{axis_name}", "role": "control"}]
+    responses = []
+    for i, nid in enumerate(model.node_ids):
+        for j, ax in enumerate("XYZ"):
+            channels.append({"channel": f"N{nid}{ax}", "node": nid, "direction": f"+{ax}", "role": "response"})
+            responses.append(dof_acc[3 * i + j])
+    data = np.vstack([base_full[:n]] + responses)
+    data += np.sqrt(noise_asd * fs / 2.0) * rng.standard_normal(data.shape)
+
+    return {
+        "fs": fs,
+        "axis": axis_name,
+        "data": data.T.astype(np.float32),  # (N, nch)
+        "channels": channels,
+        "modes": modes,
+        "grms_input": float(np.std(base_full[:n])),
+        "shock": {"t": t_full[:n], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak": peak, "start": start},
+    }
+
+
 def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None:
     """Write files in the same layout the pipeline expects for a real test.
 
@@ -277,4 +348,5 @@ def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None
         phi=m.phi,
         participation=m.participation,
         node_ids=np.array(model.node_ids),
+        **({"t": sim["shock"]["t"], "u_rel": sim["shock"]["u_rel"]} if "shock" in sim else {}),
     )
