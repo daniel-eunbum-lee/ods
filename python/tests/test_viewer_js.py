@@ -234,19 +234,19 @@ def test_file_names_are_safe(node, spectral_page, parts, expected):
 # ---------- the buttons on real pages ----------
 
 def test_spectral_viewer_buttons_save_png_and_a_one_cycle_gif(node, spectral_page):
-    res = _harness(node, spectral_page, [{"op": "click", "id": i} for i in ("png3d", "pngSpec", "pngCoh", "savePage", "gif")])
+    res = _harness(node, spectral_page, [{"op": "click", "id": i} for i in ("png3d", "pngPlots", "savePage", "gif")])
     names = [r["files"][0]["name"] for r in res]
     assert all(len(r["files"]) == 1 for r in res)
     stem = names[0].removesuffix("_shape.png")
     assert re.fullmatch(r"Box_b_1_b_etc_\d+\.\d+Hz_absolute", stem), names
-    assert names == [f"{stem}_shape.png", f"{stem}_spectrum.png", f"{stem}_coherence.png", f"{stem}_page.png",
-                     f"{stem}_cycle.gif"]
-    assert [r["files"][0]["type"] for r in res] == ["image/png"] * 4 + ["image/gif"]
-    pngs = [json.loads(base64.b64decode(r["files"][0]["b64"])) for r in res[:4]]
-    assert [p["layers"] for p in pngs] == [["view3d"], ["spec", "specOv"], ["coh", "cohOv"],
+    assert names == [f"{stem}_shape.png", f"{stem}_plots.png", f"{stem}_page.png", f"{stem}_cycle.gif"]
+    assert [r["files"][0]["type"] for r in res] == ["image/png"] * 3 + ["image/gif"]
+    pngs = [json.loads(base64.b64decode(r["files"][0]["b64"])) for r in res[:3]]
+    assert [p["layers"] for p in pngs] == [["view3d"], ["spec", "specOv", "coh", "cohOv"],
                                            ["view3d", "spec", "specOv", "coh", "cohOv"]]
     # 800 x 400 stub canvases at devicePixelRatio 2: pad 12, caption lines of 18 px + 4
-    assert [(p["w"], p["h"]) for p in pngs] == [(1648, 2 * (12 + 40 + 412))] * 3 + [(1648, 2 * (12 + 58 + 3 * 412))]
+    assert [(p["w"], p["h"]) for p in pngs] == [(1648, 2 * (12 + 40 + 412)), (1648, 2 * (12 + 58 + 2 * 412)),
+                                                (1648, 2 * (12 + 58 + 3 * 412))]
     gif = decode_gif(base64.b64decode(res[-1]["files"][0]["b64"]))
     assert len(gif["frames"]) == 36 and set(gif["delays"]) == {4} and gif["loop"] == 0
     assert gif["w"] == 640  # the 800 px stub canvas, capped at 640

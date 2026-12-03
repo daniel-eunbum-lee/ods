@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lismn696/EYw1FaDx4PekiBM99k3y/DXFDMzfR7BJOY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1RWvv4AZ9zJv3bB2imsP8nXVqBPTsdZhlbZoVCU1rCY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -147,7 +147,7 @@ tbody tr { cursor: pointer; }
       <span>mean coherence = <b id="rCoh"></b></span>
       <span class="legend3d">|u| small <span class="bar"></span> large</span>
     </div>
-    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses. <b>PNG</b> saves a panel, <b>GIF</b> one cycle of the shape.</div>
+    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses. <b>PNG</b> saves the 3D view or the two plots, <b>GIF</b> one cycle of the shape.</div>
   </section>
 
   <aside class="card">
@@ -160,13 +160,12 @@ tbody tr { cursor: pointer; }
   <section class="card plots">
     <div class="plothead">
       <span class="title" id="specTitle"></span>
-      <button id="pngSpec" class="exp" title="PNG of this plot">PNG</button>
+      <button id="pngPlots" class="exp" title="One PNG of both plots (spectrum and coherence), as shown">PNG</button>
       <span class="key"><span><i style="background:var(--series-1)"></i>Channel norm</span><span><i style="background:var(--text-muted)"></i>Individual channels</span><span id="keySel" style="display:none"><i style="background:var(--series-2)"></i><span id="keySelName"></span></span></span>
     </div>
     <div class="plotwrap"><canvas id="spec"></canvas><canvas id="specOv" class="overlay"></canvas><div class="tip" id="specTip"></div></div>
     <div class="plothead" style="margin-top:8px">
       <span class="title" id="cohTitle">Coherence with control accelerometer</span>
-      <button id="pngCoh" class="exp" title="PNG of this plot">PNG</button>
       <span class="key"><span><i style="background:var(--series-1)"></i>Mean over channels</span><span><i style="background:var(--series-2)"></i>Minimum</span></span>
     </div>
     <div class="plotwrap"><canvas id="coh"></canvas><canvas id="cohOv" class="overlay"></canvas><div class="tip" id="cohTip"></div></div>
@@ -891,10 +890,8 @@ const stem = (what) => fileStem([m.title, fmtHz(D.f[S.k]).replace(" ", ""), MODE
 const plotLayers = (id) => [document.getElementById(id), document.getElementById(id + "Ov")];
 const head = () => `${m.title} · ${MODE_NAME[S.mode]} view`;
 document.getElementById("png3d").onclick = () => savePng([[cv3]], [head(), readoutText()], stem("shape"));
-document.getElementById("pngSpec").onclick = () =>
-  savePng([plotLayers("spec")], [head(), document.getElementById("specTitle").textContent], stem("spectrum"));
-document.getElementById("pngCoh").onclick = () =>
-  savePng([plotLayers("coh")], [head(), document.getElementById("cohTitle").textContent], stem("coherence"));
+document.getElementById("pngPlots").onclick = () => savePng([plotLayers("spec"), plotLayers("coh")],
+  [head(), document.getElementById("specTitle").textContent, document.getElementById("cohTitle").textContent], stem("plots"));
 document.getElementById("savePage").onclick = () => savePng([[cv3], plotLayers("spec"), plotLayers("coh")],
   [head(), document.getElementById("meta").textContent, readoutText()], stem("page"));
 const gifBtn = document.getElementById("gif");
