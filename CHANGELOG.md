@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 Adds a time-domain ODS for shock and other transients.
 

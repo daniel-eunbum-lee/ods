@@ -1,6 +1,6 @@
 [project]
 name = "ods"
-version = "0.2.0"
+version = "0.3.0"
 description = "Transmissibility-based operating deflection shapes (ODS) for shaker test data"
 readme = "README.md"
 license = "MIT"
