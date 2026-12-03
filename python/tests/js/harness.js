@@ -8,6 +8,13 @@
 //          {"op": "click", "id": "...", "set": {"id": value, ...}}          -> files downloaded
 //          {"op": "view", "svd": bool?, "mode", "qty"}  (transient page)   -> {svd, events, arrays}
 //                                     (svd left out: the state the page opened in)
+//          {"op": "camera", "type": {"viewAz": "45", ...}, "preset": "xy",
+//           "drag": [dx, dy] or [[dx, dy], ...] (moves of one drag), "wheel": deltaY, "dblclick": true,
+//           "gifBusy": true}                                                -> camera state after them,
+//                                     in that order (each key optional; gifBusy: as while a GIF
+//                                     records): S.yaw/pitch/zoom, the Az/El/Zoom fields, the lit
+//                                     presets, the caption's view tag, and axes: the page's project()
+//                                     of the unit X/Y/Z from the model centre ([right, up, depth])
 // Canvases draw nothing but record which canvases are drawn onto them; a saved PNG is JSON
 // {w, h, layers: [ids drawn, in order]}. getImageData returns pixels that change with every call, so a GIF of
 // n frames has n different frames. Downloads (<a download> clicks) are captured, not written.
@@ -67,9 +74,18 @@ function makeEl(id) {
 }
 const els = {};
 const getEl = (id) => (els[id] ||= makeEl(id));
+// The view presets, with a working classList so the lit preset can be checked.
+const viewBtns = ["iso", "xy", "xz", "yz"].map((v) => {
+  const e = makeEl("view-" + v);
+  e.dataset.view = v;
+  const cls = new Set(v === "iso" ? ["on"] : []);
+  e.classList = { toggle(c, on) { (on ?? !cls.has(c)) ? cls.add(c) : cls.delete(c); }, add(c) { cls.add(c); },
+    remove(c) { cls.delete(c); }, contains: (c) => cls.has(c) };
+  return e;
+});
 global.document = {
   getElementById: (id) => id === "ods-data" ? { textContent: data } : getEl(id),
-  querySelectorAll: (sel) => sel === "button, input" ? Object.values(els) : [],
+  querySelectorAll: (sel) => sel === "button, input" ? Object.values(els) : sel === "[data-view]" ? viewBtns : [],
   querySelector: () => makeEl("q"),
   createElement: () => makeEl(""),
   documentElement: {},
@@ -84,7 +100,7 @@ global.requestAnimationFrame = (f) => { if (f.name !== "tick") setTimeout(f, 0);
 URL.createObjectURL = (b) => { const u = `blob:${nextUrl++}`; blobs.set(u, b); return u; };
 URL.revokeObjectURL = () => {};
 
-const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(typeof setSvd === \"function\" ? { setSvd, viewArrays } : {}) };")();
+const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(typeof setSvd === \"function\" ? { setSvd, viewArrays } : {}), viewTag, project, ext };")();
 
 (async () => {
   const out = [];
@@ -112,6 +128,26 @@ const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(ty
       if (a.svd !== undefined) api.setSvd(a.svd);
       const v = api.viewArrays(a.mode, a.qty);
       out.push({ svd: api.S.svd, events: api.D.events.map(e => e.i), arrays: v.map(x => Array.from(x)) });
+    } else if (a.op === "camera") {
+      getEl("gif").disabled = !!a.gifBusy;
+      for (const [id, v] of Object.entries(a.type || {})) { getEl(id).value = String(v); getEl(id).onchange({}); }
+      if (a.preset) viewBtns.find((b) => b.dataset.view === a.preset).onclick({});
+      const cv = getEl("view3d"), fire = (type, ev) => (cv.listeners[type] || []).forEach((f) => f(ev));
+      if (a.drag) {
+        fire("pointerdown", { clientX: 0, clientY: 0, pointerId: 1 });
+        for (const [x, y] of Array.isArray(a.drag[0]) ? a.drag : [a.drag]) fire("pointermove", { clientX: x, clientY: y });
+        fire("pointerup", {});
+      }
+      if (a.wheel != null) fire("wheel", { deltaY: a.wheel, preventDefault() {} });
+      if (a.dblclick) fire("dblclick", {});
+      const S = api.S;
+      out.push({ yaw: S.yaw, pitch: S.pitch, zoom: S.zoom, az: getEl("viewAz").value, el: getEl("viewEl").value,
+        zoomField: getEl("viewZoom").value, on: viewBtns.filter((b) => b.classList.contains("on")).map((b) => b.dataset.view),
+        tag: api.viewTag(), axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((v) => {
+          const c = api.ext.c, o = api.project(c, 800, 400), q = api.project([c[0] + v[0], c[1] + v[1], c[2] + v[2]], 800, 400);
+          return [q[0] - o[0], o[1] - q[1], q[2] - o[2]];
+        }) });
+      getEl("gif").disabled = false;
     } else {
       throw new Error("unknown op " + a.op);
     }

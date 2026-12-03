@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1RWvv4AZ9zJv3bB2imsP8nXVqBPTsdZhlbZoVCU1rCY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5nRDUao/3DIAlL6f7cuy7LbwCCS6VBK3VHYqgtbBHDg='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -70,6 +70,7 @@ button {
 }
 button.on { background: var(--accent-bg); }
 button:disabled { color: var(--text-muted); cursor: not-allowed; }
+input.ang { width: 4.5em; }
 label.ctl { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 13px; }
 input[type=range] { width: 110px; }
 #view3d { width: 100%; height: 460px; display: block; cursor: grab; touch-action: none; }
@@ -137,6 +138,9 @@ tbody tr { cursor: pointer; }
         <button data-view="xz">Front XZ</button>
         <button data-view="yz">Side YZ</button>
       </div>
+      <label class="ctl" title="Azimuth: rotation about the vertical Z axis, degrees (0 = Front XZ, −90 = Side YZ); type a value and press Enter">Az <input id="viewAz" class="ang" type="number" step="any">°</label>
+      <label class="ctl" title="Elevation above the horizontal, degrees, all the way round (90 = Top XY, −90 = from below; beyond ±90 the view is upside down, e.g. Az −35, El 158 = Iso with Z pointing down)">El <input id="viewEl" class="ang" type="number" step="any">°</label>
+      <label class="ctl" title="Zoom, % of the preset size (30 to 500)">Zoom <input id="viewZoom" class="ang" type="number" step="any" min="30" max="500">%</label>
       <label class="ctl"><input id="labels" type="checkbox"> Node labels</label>
     </div>
     <canvas id="view3d" aria-label="Animated deflection shape"></canvas>
@@ -147,7 +151,7 @@ tbody tr { cursor: pointer; }
       <span>mean coherence = <b id="rCoh"></b></span>
       <span class="legend3d">|u| small <span class="bar"></span> large</span>
     </div>
-    <div class="hint">Drag to rotate, wheel to zoom, double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses. <b>PNG</b> saves the 3D view or the two plots, <b>GIF</b> one cycle of the shape.</div>
+    <div class="hint">Drag to rotate, wheel to zoom, or type the view in <b>Az</b> / <b>El</b> (degrees, all the way round: El 158 at Az −35 is Iso with Z down) and <b>Zoom</b> (%); double-click to reset. Displacements are per 1 <span class="unit"></span> of <span id="perWhat">table input</span>, exaggerated for display. ← / → step one frequency bin, space pauses. <b>PNG</b> saves the 3D view or the two plots, <b>GIF</b> one cycle of the shape.</div>
   </section>
 
   <aside class="card">
@@ -618,25 +622,69 @@ playBtn.onclick = togglePlay;
 document.getElementById("gain").oninput = (e) => { S.gain = +e.target.value; draw3d(); };
 document.getElementById("speed").oninput = (e) => { S.speed = +e.target.value; };
 document.getElementById("labels").onchange = (e) => { S.labels = e.target.checked; draw3d(); };
+// ---------- camera (shared) ----------
+// Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
+// The camera is S.yaw (azimuth, about Z), S.pitch (elevation) and S.zoom. The presets, dragging,
+// the wheel and the typed Az / El / Zoom fields all keep the fields showing the current camera.
 const VIEWS = { iso: [-35, 22], xy: [0, 90], xz: [0, 0], yz: [-90, 0] };
-document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
-  const [y, p] = VIEWS[b.dataset.view];
-  S.yaw = y * Math.PI / 180; S.pitch = p * Math.PI / 180; S.zoom = 1;
-  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x === b));
+const DEG = Math.PI / 180;
+const viewAz = document.getElementById("viewAz"), viewEl = document.getElementById("viewEl"), viewZoom = document.getElementById("viewZoom");
+/** Degrees rounded to 0.1, then wrapped to (-180, 180] (what the field shows and a typed value sets). */
+function wrapDeg(a) { const w = ((Math.round(a * 10) / 10 % 360) + 360) % 360; return Math.round((w > 180 ? w - 360 : w) * 10) / 10 || 0; }
+/** Show the camera in the fields and light the preset it matches, if any. */
+function syncViewInputs() {
+  const az = wrapDeg(S.yaw / DEG), el = wrapDeg(S.pitch / DEG);
+  viewAz.value = String(az); viewEl.value = String(el); viewZoom.value = String(Math.round(S.zoom * 100));
+  document.querySelectorAll("[data-view]").forEach(b => {
+    const [y, p] = VIEWS[b.dataset.view];
+    b.classList.toggle("on", y === az && p === el && Math.round(S.zoom * 100) === 100);
+  });
+}
+/** Set any of azimuth and elevation (degrees) and zoom (factor); null keeps one. Both angles are
+ *  rounded to 0.1° and wrapped to (-180°, 180°]; zoom is clamped as the wheel clamps it. */
+function setView(az, el, zoom) {
+  if (az != null) S.yaw = wrapDeg(az) * DEG;
+  if (el != null) S.pitch = wrapDeg(el) * DEG;
+  if (zoom != null) S.zoom = Math.max(0.3, Math.min(5, zoom));
+  syncViewInputs();
   draw3d();
-});
+}
+/** A typed field applies on change (Enter or leaving it); a blank or invalid entry shows the camera again. */
+function typed(field, apply) {
+  field.onchange = () => {
+    const v = parseFloat(field.value);
+    if (Number.isFinite(v)) apply(v); else syncViewInputs();
+  };
+}
+typed(viewAz, (v) => setView(v, null, null));
+typed(viewEl, (v) => setView(null, v, null));
+typed(viewZoom, (v) => setView(null, null, Math.round(v) / 100));
+/** "az -35°, el 22°" for captions, so a saved image records its view. */
+const viewTag = () => `az ${viewAz.value}°, el ${viewEl.value}°`;
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(...VIEWS[b.dataset.view], 1));
 let drag = null;
-cv3.addEventListener("pointerdown", (e) => { if (gifBtn.disabled) return; drag = [e.clientX, e.clientY, S.yaw, S.pitch]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
+cv3.addEventListener("pointerdown", (e) => { if (gifBtn.disabled) return; drag = [e.clientX, e.clientY, S.yaw, S.pitch, Math.cos(S.pitch) < 0 ? -1 : 1]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
 cv3.addEventListener("pointermove", (e) => {
   if (!drag) return;
-  S.yaw = drag[2] + (e.clientX - drag[0]) * 0.01;
-  S.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, drag[3] + (e.clientY - drag[1]) * 0.01));
-  document.querySelectorAll("[data-view]").forEach(x => x.classList.remove("on"));
+  // Upside down (|elevation| > 90°) the horizontal drag is reversed, so the model still follows the mouse.
+  S.yaw = drag[2] + drag[4] * (e.clientX - drag[0]) * 0.01;
+  // Elevation goes all the way round (no clamp at the top), wrapped to (-180°, 180°].
+  const p = drag[3] + (e.clientY - drag[1]) * 0.01;
+  S.pitch = Math.atan2(Math.sin(p), Math.cos(p));
+  // Crossing over the top flips the view: re-anchor the horizontal drag there so yaw does not jump.
+  const sgn = Math.cos(S.pitch) < 0 ? -1 : 1;
+  if (sgn !== drag[4]) { drag[0] = e.clientX; drag[2] = S.yaw; drag[4] = sgn; }
+  syncViewInputs();
   draw3d();
 });
 cv3.addEventListener("pointerup", () => { drag = null; cv3.classList.remove("drag"); });
-cv3.addEventListener("wheel", (e) => { e.preventDefault(); if (gifBtn.disabled) return; S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); draw3d(); }, { passive: false });
-cv3.addEventListener("dblclick", () => gifBtn.disabled || document.querySelector('[data-view="iso"]').click());
+cv3.addEventListener("wheel", (e) => {
+  e.preventDefault(); if (gifBtn.disabled) return;
+  S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); syncViewInputs(); draw3d();
+}, { passive: false });
+cv3.addEventListener("dblclick", () => gifBtn.disabled || setView(...VIEWS.iso, 1));
+syncViewInputs();
+// ---------- end camera ----------
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || gifBtn.disabled) return;
   if (e.key === "ArrowRight") { select(S.k + 1); e.preventDefault(); }
@@ -889,11 +937,11 @@ const readoutText = () => [...document.querySelectorAll(".readout > span:not(.le
 const stem = (what) => fileStem([m.title, fmtHz(D.f[S.k]).replace(" ", ""), MODE_NAME[S.mode], what]);
 const plotLayers = (id) => [document.getElementById(id), document.getElementById(id + "Ov")];
 const head = () => `${m.title} · ${MODE_NAME[S.mode]} view`;
-document.getElementById("png3d").onclick = () => savePng([[cv3]], [head(), readoutText()], stem("shape"));
+document.getElementById("png3d").onclick = () => savePng([[cv3]], [`${head()} · ${viewTag()}`, readoutText()], stem("shape"));
 document.getElementById("pngPlots").onclick = () => savePng([plotLayers("spec"), plotLayers("coh")],
   [head(), document.getElementById("specTitle").textContent, document.getElementById("cohTitle").textContent], stem("plots"));
 document.getElementById("savePage").onclick = () => savePng([[cv3], plotLayers("spec"), plotLayers("coh")],
-  [head(), document.getElementById("meta").textContent, readoutText()], stem("page"));
+  [`${head()} · ${viewTag()}`, document.getElementById("meta").textContent, readoutText()], stem("page"));
 const gifBtn = document.getElementById("gif");
 const GIF_FRAMES = 36;
 gifBtn.onclick = async () => {
@@ -904,7 +952,7 @@ gifBtn.onclick = async () => {
   const was = busy.map(b => b.disabled);
   busy.forEach(b => { b.disabled = true; });
   S.playing = false;
-  const cap = `${m.title} · f = ${fmtHz(D.f[S.k])} · ${MODE_NAME[S.mode]} · max |u| = ${fmtLen(shapeMax)}/${D.meta.units}`;
+  const cap = `${m.title} · f = ${fmtHz(D.f[S.k])} · ${MODE_NAME[S.mode]} · max |u| = ${fmtLen(shapeMax)}/${D.meta.units} · ${viewTag()}`;
   try {
     await recordGif(cv3, GIF_FRAMES, (i) => { S.phase = 2 * Math.PI * i / GIF_FRAMES; draw3d(); }, () => cap,
       stem("cycle"), (i, n, enc) => { gifBtn.textContent = enc ? "Encoding…" : `GIF ${Math.round(100 * i / n)}%`; });

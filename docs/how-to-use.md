@@ -77,6 +77,7 @@ You can also open a demo viewer without running anything. Download it and open i
 | **Absolute / Relative to table / Elastic only** | Which motion is animated and plotted. See below |
 | **Play / Pause**, **Amplitude**, **Speed** | Animation controls. Shapes are scaled automatically to be visible; Amplitude multiplies that |
 | **Iso / Top XY / Front XZ / Side YZ** | Preset views. Drag to rotate, wheel to zoom, double-click to reset |
+| **Az / El / Zoom** | The view as numbers. Type a value and press Enter for an exact view: azimuth is the rotation about Z in degrees (0 = Front XZ, −90 = Side YZ), elevation tilts the view up or down and goes all the way round (90 = Top XY, −90 = from below; beyond ±90 the view is upside down, so Az −35, El 158 is Iso with Z pointing down; dragging also carries on over the top), and zoom is a % of the preset size (30 to 500). The fields follow the presets, dragging and the wheel, and the captions of the 3D-view PNG, the page PNG and the GIF record the angles, so a view can be reproduced. The transient viewer ([§7](#7-shock-and-other-transients-ods-transient)) has the same fields |
 | **Node labels** | Shows node ids |
 | Readout under the 3D view | Frequency, the largest displacement and the node it's at (in mm, µm or nm per g of table input), MPC (shape "realness"), mean coherence |
 | Spectrum plot | Click anywhere to animate that exact frequency; hover for values. Numbered dots are the picked peaks |

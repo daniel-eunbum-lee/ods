@@ -33,6 +33,7 @@ HARNESS = Path(__file__).with_name("js") / "harness.js"
 PKG = Path(ods.io.__file__).parent
 TEMPLATES = [PKG / "viewer_template.html", PKG / "transient_viewer_template.html"]
 EXPORT_BLOCK = re.compile(r"// ---------- export \(shared\) ----------.*?// ---------- end export ----------", re.S)
+CAMERA_BLOCK = re.compile(r"// ---------- camera \(shared\) ----------.*?// ---------- end camera ----------", re.S)
 DATA = re.compile(r'<script id="ods-data" type="application/json">(.*?)</script>', re.S)
 
 
@@ -363,4 +364,89 @@ def test_transient_viewer_without_svd_data_keeps_the_switch_off(node, tmp_path, 
     page.write_text(html.replace(DATA.search(html).group(1), embed_json(data)), encoding="utf-8")
     opened, tried = _harness(node, page, [{"op": "view", "mode": "el", "qty": "disp"}, {"op": "view", "svd": True, "mode": "el", "qty": "disp"}])
     assert opened["svd"] is False and tried["svd"] is False
+
+
+# ---------- both viewers: typed view angles ----------
+
+
+def test_camera_code_is_the_same_in_both_viewers():
+    blocks = [CAMERA_BLOCK.findall(t.read_text(encoding="utf-8")) for t in TEMPLATES]
+    assert all(len(b) == 1 for b in blocks) and blocks[0] == blocks[1]
+
+
+@pytest.mark.parametrize("page", ["spectral_page", "transient_page"])
+def test_typed_view_angles_and_their_sync_with_presets_drag_and_wheel(node, request, page):
+    deg = math.pi / 180
+    steps = [
+        {},  # as opened: the Iso preset
+        {"type": {"viewAz": "45"}},
+        {"type": {"viewEl": "120"}},  # past the top: upside down, no clamp
+        {"type": {"viewAz": "270"}},  # wrapped to (-180, 180]
+        {"type": {"viewZoom": "1000"}},  # clamped to the wheel's 500 %
+        {"type": {"viewAz": "", "viewEl": "abc"}},  # invalid: nothing changes, the fields show the camera
+        {"preset": "xy"},
+        {"type": {"viewAz": "0", "viewEl": "0"}},  # typed into a preset: it lights up
+        {"drag": [100, -50]},  # 0.01 rad per pixel
+        {"wheel": 1000},
+        {"dblclick": True},
+        {"type": {"viewAz": "-179.96", "viewEl": "22.04", "viewZoom": "100.4"}},  # rounds, then wraps
+        {"drag": [100, 100], "wheel": 500, "dblclick": True, "gifBusy": True},  # all ignored while a GIF records
+        {"type": {"viewAz": "540", "viewEl": "-90"}},
+    ]
+    r = _harness(node, request.getfixturevalue(page), [{"op": "camera", **s} for s in steps])
+
+    def state(i):
+        x = r[i]
+        return (round(x["yaw"] / deg, 6), round(x["pitch"] / deg, 6), round(x["zoom"], 6), x["az"], x["el"], x["zoomField"], x["on"])
+
+    assert state(0) == (-35, 22, 1, "-35", "22", "100", ["iso"])
+    assert state(1) == (45, 22, 1, "45", "22", "100", [])
+    assert state(2) == (45, 120, 1, "45", "120", "100", [])
+    assert state(3) == (-90, 120, 1, "-90", "120", "100", [])
+    assert state(4) == (-90, 120, 5, "-90", "120", "500", [])
+    assert state(5) == state(4)
+    assert state(6) == (0, 90, 1, "0", "90", "100", ["xy"])
+    assert state(7) == (0, 0, 1, "0", "0", "100", ["xz"])
+    assert r[8]["yaw"] == pytest.approx(1.0) and r[8]["pitch"] == pytest.approx(-0.5)
+    assert (r[8]["az"], r[8]["el"], r[8]["on"]) == ("57.3", "-28.6", [])
+    assert r[9]["zoom"] == pytest.approx(math.exp(-1)) and r[9]["zoomField"] == "37"
+    assert state(10) == (-35, 22, 1, "-35", "22", "100", ["iso"])
+    assert r[10]["tag"] == "az -35°, el 22°" and r[8]["tag"] == "az 57.3°, el -28.6°"  # captions record the view
+    assert state(11) == (180, 22, 1, "180", "22", "100", [])
+    assert state(12) == state(11)
+    assert state(13) == (180, -90, 1, "180", "-90", "100", [])
+
+
+@pytest.mark.parametrize("page", ["spectral_page", "transient_page"])
+def test_elevation_goes_all_the_way_round(node, request, page):
+    deg = math.pi / 180
+    px = 30 * deg / 0.01  # pixels of drag for 30 degrees
+    steps = [
+        {"type": {"viewAz": "-35", "viewEl": "158"}},  # Iso with Z pointing down
+        {"type": {"viewEl": "270"}},
+        {"type": {"viewEl": "202"}},
+        {"type": {"viewEl": "-180"}},
+        {"type": {"viewAz": "0", "viewEl": "80"}, "drag": [0, px]},  # over the top, no clamp
+        {"type": {"viewEl": "170"}, "drag": [0, px]},  # and on round past 180
+        {"type": {"viewEl": "158"}, "drag": [100, 0]},  # upside down: horizontal drag reversed
+        {"type": {"viewEl": "22"}, "drag": [100, 0]},
+        {"type": {"viewAz": "0", "viewEl": "80"}, "drag": [[0, px], [100, px]]},  # one drag over the top, then sideways
+        {"preset": "iso"},
+    ]
+    r = _harness(node, request.getfixturevalue(page), [{"op": "camera", **s} for s in steps])
+    assert (r[0]["az"], r[0]["el"], r[0]["on"]) == ("-35", "158", [])
+    # The page's own project(): [right, up, depth] of the unit X, Y, Z (depth: larger is farther).
+    iso, flipped = r[9]["axes"], r[0]["axes"]
+    for i in (0, 1):  # X and Y where Iso draws them ...
+        assert flipped[i][:2] == pytest.approx(iso[i][:2], abs=1e-9)
+    assert flipped[2][1] == pytest.approx(-iso[2][1]) and iso[2][1] > 0  # ... and Z pointing down,
+    assert iso[2][2] < 0 and flipped[2][2] < 0  # and +Z nearer the viewer (drawn later) in both: seen from above
+    assert [x["el"] for x in r[1:4]] == ["-90", "-158", "180"]
+    assert r[3]["pitch"] == pytest.approx(math.pi)
+    assert r[4]["pitch"] == pytest.approx(110 * deg) and r[4]["el"] == "110"
+    assert r[5]["pitch"] == pytest.approx(-160 * deg) and r[5]["el"] == "-160"
+    assert r[6]["yaw"] - r[5]["yaw"] == pytest.approx(-1.0)  # 100 px right turns the other way upside down
+    assert r[7]["yaw"] - r[6]["yaw"] == pytest.approx(1.0)
+    # The drag is re-anchored where it crosses the top, so moving right afterwards turns the flipped way.
+    assert r[8]["pitch"] == pytest.approx(110 * deg) and r[8]["yaw"] == pytest.approx(-1.0)
 
