@@ -154,17 +154,21 @@ end
 function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRank, fields)
     % Noise matrix keep - P (keep: R with a control, I without), events with and without the
     % cleaning, and (doSvd) the cleaning itself, in every view named in fields.
+    % None of this issues warnings except the two below, but on Octave 11 something in it appears
+    % to record an unprinted warning in lastwarn (not reproducible on Octave 7.3), which would hide
+    % the caller's last warning (e.g. the short-window one). So lastwarn is restored before this
+    % function's own warnings are issued, at its end.
+    [lwMsg, lwId] = lastwarn();
     [P, s, dirs, rank, rankAuto] = ods.svdProjector(x, svdRank, resp);
+    warnId = '';
     if isempty(svdRank) && dirs > 0 && rank == 0
         % Nothing stands above the noise: P = 0 would wipe out all the elastic motion and leave
         % events picked from rounding residue. Keep every direction (as Python does).
-        if doSvd, warning('ods:runTransient:noStructure', ['No channel direction stands above the noise level, so the SVD ' ...
-            'leaves the data unchanged; check the window holds the event, or set svdRank']); end
+        if doSvd, warnId = 'noStructure'; end
         P = keep;
         rank = dirs;   % reports the data's directions; N = 0 either way
     elseif doSvd && isempty(svdRank) && dirs > 0 && dirs < 10
-        warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
-            'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], dirs);
+        warnId = 'fewDirections';
     end
     N = keep - P;
     res.svd = doSvd;
@@ -177,7 +181,6 @@ function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRan
     clean = u;
     clean(:, resp) = u(:, resp) - u(:, resp) * N;
     res.eventsSvd = events(clean, resp, t, nEvents, minSep);
-    clear clean
     if doSvd
         res.accRaw = res.acc;
         res.dispRaw = res.disp;
@@ -191,6 +194,15 @@ function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRan
         res.accRaw = [];
         res.dispRaw = [];
         res.events = res.eventsRaw;
+    end
+    lastwarn(lwMsg, lwId);
+    switch warnId
+        case 'noStructure'
+            warning('ods:runTransient:noStructure', ['No channel direction stands above the noise level, so the SVD ' ...
+                'leaves the data unchanged; check the window holds the event, or set svdRank']);
+        case 'fewDirections'
+            warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
+                'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], dirs);
     end
 end
 

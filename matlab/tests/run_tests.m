@@ -759,7 +759,7 @@ function testTransientSvd()
     check(r2 == 2 && abs(trace(P2) - 2) < 1e-12, 'rank override');
     [Pc, sc] = ods.svdProjector([ones(2000, 1), x], [], 2:31);
     checkClose(Pc, P, 0, 1e-12, 'columns: Gram of the whole array, then the columns');
-    checkClose(sc, s, 1e-12, 0, 'columns: same singular values');
+    checkClose(sc, s, 0, 1e-10 * s(1), 'columns: same singular values');   % Gram: error ~eps*s1^2/s_i, so compare against s_1
     for bad = {0, 31, 2.5, true}
         try
             ods.svdProjector(x, bad{1});
