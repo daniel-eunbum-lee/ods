@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Lee
     given-names: Daniel Eunbum
-version: 0.4.0
+version: 0.5.0
 license: MIT
 repository-code: "https://github.com/daniel-eunbum-lee/ods"
 abstract: >-
