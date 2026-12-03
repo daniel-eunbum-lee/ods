@@ -1,9 +1,12 @@
-"""Command line: ``ods synth`` makes a synthetic test, ``ods run <test_dir>`` computes ODS."""
+"""Command line: ``ods synth`` makes a synthetic test, ``ods run <test_dir>`` computes ODS,
+``ods transient <test_dir>`` computes the time-domain ODS of a shock or other transient."""
 
 from __future__ import annotations
 
 import argparse
+import sys
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -15,15 +18,20 @@ from .viewer import build_viewer
 
 
 def _cmd_synth(a: argparse.Namespace) -> None:
-    from .synth import build_box_model, simulate, write_test
+    from .synth import build_box_model, simulate, simulate_shock, write_test
 
     t0 = time.perf_counter()
     model = build_box_model()
-    sim = simulate(model, a.axis, a.fs, a.duration, seed=a.seed)
+    if a.shock:
+        duration = 1.0 if a.duration is None else a.duration
+        sim = simulate_shock(model, a.axis, a.fs, duration, pulse_ms=a.pulse_ms, peak=a.peak, seed=a.seed)
+    else:
+        sim = simulate(model, a.axis, a.fs, 60.0 if a.duration is None else a.duration, seed=a.seed)
     write_test(Path(a.out), model, sim, fmt=a.format)
     m = sim["modes"]
+    level = f"{a.pulse_ms:g} ms {a.peak:g} g half-sine" if a.shock else f"input {sim['grms_input']:.2f} grms"
     print(f"Wrote synthetic test to {a.out} ({sim['data'].shape[0]} samples x {sim['data'].shape[1]} ch, "
-          f"input {sim['grms_input']:.2f} grms, {time.perf_counter() - t0:.1f} s)")
+          f"{level}, {time.perf_counter() - t0:.1f} s)")
     print("True modes (Hz, zeta, participation along excitation):")
     for f, z, g in zip(m.fn, m.zeta, m.participation):
         print(f"  {f:8.1f}  {z:.2f}  {g:+.3f}")
@@ -39,8 +47,7 @@ def _compare_truth(res, truth_path: Path) -> None:
     resp = t.responses
     if not t.has_control:  # field data: skip channels on nodes the model does not have (e.g. a fixture)
         resp = np.array([c for c in resp if int(t.channel_nodes[c]) in node_index], dtype=int)
-    rows = [3 * node_index[t.channel_nodes[c]] + int(np.argmax(np.abs(t.channel_dirs[c]))) for c in resp]
-    signs = np.array([np.sign(t.channel_dirs[c][np.argmax(np.abs(t.channel_dirs[c]))]) for c in resp])
+    rows, signs = _truth_rows(t, node_index, resp)
     if not t.has_control:
         print("\nPeak vs. nearest true mode, MAC of the absolute ODS on measured DOFs (no control: absolute view only):")
         print(f"  {'ODS f':>8}  {'true fn':>8}  {'Δf':>6}  {'MAC abs':>7}  {'MPC abs':>7}  {'γ² wtd':>6}")
@@ -82,6 +89,70 @@ def _cmd_run(a: argparse.Namespace) -> None:
         _compare_truth(res, truth)
 
 
+def _truth_rows(t, node_index: dict[int, int], resp: np.ndarray) -> tuple[list[int], np.ndarray]:
+    """Truth DOF row and sign per response channel (the synthetic sensors are axis-aligned)."""
+    rows = [3 * node_index[t.channel_nodes[c]] + int(np.argmax(np.abs(t.channel_dirs[c]))) for c in resp]
+    signs = np.array([np.sign(t.channel_dirs[c][np.argmax(np.abs(t.channel_dirs[c]))]) for c in resp])
+    return rows, signs
+
+
+def _compare_shock_truth(res, truth_path: Path) -> None:
+    """At each event, compare the relative and elastic displacement with the synthetic truth."""
+    _check_size(npz_bytes(truth_path, ("node_ids", "t", "u_rel"), numeric="u_rel"), truth_path)
+    tr = np.load(truth_path)
+    if "u_rel" not in tr.files or not res.test.has_control:
+        return  # a random-vibration truth file (nothing to compare in time), or field data
+    t = res.test
+    node_index = {int(n): i for i, n in enumerate(tr["node_ids"])}
+    resp = np.array([c for c in t.responses if int(t.channel_nodes[c]) in node_index], dtype=int)
+    if resp.size == 0:
+        return
+    rows, signs = _truth_rows(t, node_index, resp)
+    u_true = tr["u_rel"]  # load once: each NpzFile access decompresses the member again
+    i0 = int(round(res.t[0] * t.fs))
+    # The elastic truth needs every response channel (R is built over all of them): with some
+    # channels missing from the truth, compare the relative view only.
+    full = resp.size == t.responses.size
+    print("\nEvent vs. synthetic truth (unfiltered), on measured DOFs:")
+    print(f"  {'t (s)':>8}  {'MAC rel':>7}  {'MAC el':>6}  {'|u_rel| / truth':>15}")
+    for e in res.events:
+        u = u_true[i0 + e.index, rows] * signs
+        m_rel = mac(res.disp_rel[e.index, resp], u)
+        m_el = mac(res.disp_el[e.index, resp], res.rigid_R @ u) if full else float("nan")
+        ratio = np.linalg.norm(res.disp_rel[e.index, resp]) / max(np.linalg.norm(u), 1e-30)
+        print(f"  {e.t:8.4f}  {m_rel:7.4f}  {m_el:6.4f}  {ratio:15.3f}")
+
+
+def _cmd_transient(a: argparse.Namespace) -> None:
+    from .transient import export_transient, run_transient
+    from .viewer import VIEWER_WARN_BYTES, build_transient_viewer
+
+    if a.max_points < 2:
+        raise ValueError(f"--max-points must be >= 2, got {a.max_points}")
+    t0 = time.perf_counter()
+    test = load_test(a.test_dir)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = run_transient(test, t0=a.t0, t1=a.t1, hp=a.hp, lp=a.lp, baseline=a.baseline, n_events=a.n_events, min_spacing=a.min_spacing)
+    for w in caught:
+        print(f"ods: warning: {w.message}", file=sys.stderr)
+    out = Path(a.out)
+    files = export_transient(res, out, max_points=a.max_points)
+    viewer = build_transient_viewer(res, out / "ods_transient_viewer.html", title=a.title or Path(a.test_dir).name, max_points=a.max_points)
+    if viewer.stat().st_size > VIEWER_WARN_BYTES:
+        print(f"note: {viewer.name} is {viewer.stat().st_size / 2**20:.0f} MB; lower --max-points or the window if it opens slowly", file=sys.stderr)
+    lp = "none" if res.lp is None else f"{res.lp:g} Hz"
+    print(f"{len(test.channel_names)} channels, fs {test.fs:g} Hz, window {res.window[0]:g}-{res.window[1]:g} s "
+          f"({res.t.size} samples), high-pass {res.hp:g} Hz, low-pass {lp}, baseline {res.baseline:g} s, {time.perf_counter() - t0:.1f} s")
+    print(f"{len(res.events)} events ({res.event_view} displacement): "
+          + ", ".join(f"{e.t:.4f} s ({e.norm_mm:.3g} mm)" for e in res.events))
+    for f in files + [viewer]:
+        print(f"  wrote {f}")
+    truth = _in_folder(Path(a.test_dir), "truth.npz")
+    if truth.exists():
+        _compare_shock_truth(res, truth)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="ods", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -90,9 +161,12 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--out", default="data/synthetic")
     s.add_argument("--axis", default="Z", choices=["X", "Y", "Z"])
     s.add_argument("--fs", type=float, default=5120.0)
-    s.add_argument("--duration", type=float, default=60.0, help="seconds")
+    s.add_argument("--duration", type=float, default=None, help="seconds (default 60; 1 with --shock)")
     s.add_argument("--seed", type=int, default=1)
     s.add_argument("--format", default="npz", choices=["npz", "mat", "csv"], help="time-history file format")
+    s.add_argument("--shock", action="store_true", help="a half-sine shock instead of random vibration")
+    s.add_argument("--pulse-ms", type=float, default=11.0, help="shock pulse duration, ms")
+    s.add_argument("--peak", type=float, default=20.0, help="shock peak acceleration, g")
     s.set_defaults(func=_cmd_synth)
 
     r = sub.add_parser("run", help="compute ODS for a test directory")
@@ -105,6 +179,21 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--min-coh", type=float, default=0.5)
     r.add_argument("--title", default=None)
     r.set_defaults(func=_cmd_run)
+
+    tr = sub.add_parser("transient", help="time-domain ODS of a shock or other transient")
+    tr.add_argument("test_dir")
+    tr.add_argument("--out", default="outputs")
+    tr.add_argument("--t0", type=float, default=None, help="window start, s (default: record start)")
+    tr.add_argument("--t1", type=float, default=None, help="window end, s (default: record end)")
+    tr.add_argument("--hp", type=float, default=5.0,
+                    help="high-pass corner, Hz: about 1/4 of the lowest mode of interest; lower lets integrated noise and drift in")
+    tr.add_argument("--lp", type=float, default=None, help="low-pass corner, Hz (default: none)")
+    tr.add_argument("--baseline", type=float, default=None, help="offset-removal span at the window start, s (default 5%% of the window; 0: none)")
+    tr.add_argument("--n-events", type=int, default=5, help="instants of largest deflection to report")
+    tr.add_argument("--min-spacing", type=float, default=0.01, help="minimum time between events, s")
+    tr.add_argument("--max-points", type=int, default=4000, help="time samples kept in the viewer and time-history CSV")
+    tr.add_argument("--title", default=None)
+    tr.set_defaults(func=_cmd_transient)
 
     a = ap.parse_args(argv)
     try:

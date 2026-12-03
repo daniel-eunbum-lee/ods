@@ -139,6 +139,62 @@ Because s is one real number per bin, it leaves the phase, the coherence, the MP
 
 **Limits.** If the phase-reference control sits on a fixture resonance, that resonance is in T_p and in the coherence, so pick the stiffest control location for `control_reference`. `min` and weighted-average schemes are not implemented; nor are several shakers driven at once (MIMO), which needs multi-reference processing.
 
+## 8. Time-domain ODS for transients (shock)
+
+Everything above assumes stationary data: Welch averaging smears a single event, and coherence means nothing for one shock. For a shock or other transient, `ods transient` keeps the time histories instead and shows the deflection of every node at each instant, u(t), animated through the event. It reads the same test folder.
+
+**Steps.** The same for every channel, and all linear:
+
+1. **Window** [t0, t1): it should hold the event with quiet time on both sides. Memory scales with the window.
+2. **Baseline.** Subtract each channel's mean over the first `--baseline` seconds (default 5 % of the window). Otherwise an accelerometer offset integrates into a parabola.
+3. **Taper and pad.** A raised-cosine taper over 2 % at each end, then zero padding to a power of two ≥ 2N. The circular FFT then neither steps at the ends nor wraps the response onto itself.
+4. **Zero-phase filter and integration** on the FFT grid:
+
+```
+H(f) = 1/√(1 + (f_hp/f)^8) · 1/√(1 + (f/f_lp)^8)      (4th-order Butterworth magnitudes, H(0) = 0)
+a_f(t) = IFFT{ H · A }                                 acceleration view, test units
+x(t)   = IFFT{ H · A · g₀ / (−ω²) }                    displacement view, mm (as in §3)
+```
+
+H is a real gain. No channel is delayed relative to another, which would skew the shape. It is defined directly on the FFT grid rather than designed as an IIR filter, so MATLAB and Octave reproduce it with `fft`/`ifft` alone.
+
+**Views.** Because every step is linear and the same for every channel, it commutes with the views of §2. They are therefore applied sample by sample:
+
+| View | Per channel and sample |
+|---|---|
+| Absolute | xᵢ(t) |
+| Relative to table | xᵢ(t) − (dᵢ·e) x_table(t), with x_table = mean over the controls of x_c / g_c |
+| Elastic | R · relative, over the response channels |
+
+The table motion is each control divided by its gain g_c = d_c·e (§2), averaged. A controller's `max` scheme (§7) combines spectra and has no time-domain meaning, so the average is used under either scheme. For a rigid table, every control gives the same value. Field data (§6) has the Absolute view only.
+
+**Events** are the analogue of peaks. They are the `--n-events` largest local maxima of the channel norm ‖u(t)‖ over the response channels, at least `--min-spacing` apart. u is the elastic displacement, or the absolute displacement for field data.
+
+**Choosing the high-pass.** Integration divides by ω², so anything at low frequency is amplified: sensor noise, offset drift, and the base displacement itself (a shock with a net velocity change has a displacement ramp). The high-pass trades amplitude against noise:
+
+| `--hp` (Hz) | Relative-displacement error vs. truth (% of peak) | Elastic MAC at the 5 events |
+|---|---|---|
+| 2 | 1.7 | 0.68 to 0.92 (integrated noise dominates the small elastic part) |
+| 5 (default) | 4.0 | 0.97 to 0.995 |
+| 10 | 7.8 | ≥ 0.997 |
+| 20 | 16 | ≥ 0.9996, but the largest event moves to another instant |
+
+That is the synthetic box below under an 11 ms, 20 g half-sine, with 0.005 g rms sensor noise. Its lowest mode is 33 Hz.
+
+The window should hold at least two periods of the high-pass (T ≥ 2/f_hp), with the response decayed by its end. With a shorter window the corner falls on the first FFT bins and acts as little more than mean removal, so the result depends on where the window ends. On the synthetic box, a 0.12 s window gave errors up to 3 × the peak. `ods transient` warns when T < 2/f_hp.
+
+A rule of thumb is f_hp ≈ ¼ of the lowest mode of interest. Lower it for amplitudes of slow (isolator) motion when the data are clean; raise it for clean elastic shapes. The value used is printed and saved with the results.
+
+**Validation** (`python/tests/test_transient.py`):
+
+- **SDOF benchmark.** fₙ = 100 Hz, ζ = 0.05, under an 11 ms, 20 g half-sine base pulse. The reference is an ODE solve (`scipy.integrate.solve_ivp`, rtol 10⁻¹⁰) that shares no code with the FFT path. That solve was itself checked against the closed-form undamped in-pulse response to 10⁻⁷.
+  - With hp = 0.1 Hz, the peak relative displacement (0.79 mm) is within 0.16 % and the whole history within 0.20 % of peak. On this 1 s record that corner is below the FFT bin spacing, so the case is effectively mean removal only. It checks the integration itself, on a response that has decayed inside the window.
+  - At hp = 1 Hz the peak is 0.71 % low: the high-pass at work.
+- **Synthetic box.** Without noise and with the same negligible high-pass (0.1 Hz on 1 s), the relative and elastic displacements match the modal truth within 0.24 % and 0.14 % of peak. With noise and hp = 10 Hz:
+  - the elastic shapes at the three largest events match with MAC ≥ 0.999
+  - the largest event falls on the true peak instant, within one sample.
+- **Unit check.** 1 g at 50 Hz integrates to 99.36 µm, in antiphase with the acceleration.
+
 ## Validation
 
 ### Analytical benchmark: base-driven cantilever
@@ -213,7 +269,7 @@ The pytest suite ([`python/tests/test_ods.py`](../python/tests/test_ods.py)) che
 
 ## Assumptions and limits
 
-- **Linear, stationary, steady-state response.** Rattles, gaps and amplitude-dependent isolators show up as low coherence.
+- **Linear, stationary, steady-state response** for the spectral ODS (`ods run`). Rattles, gaps and amplitude-dependent isolators show up as low coherence. For a shock or other transient, use the time-domain ODS (§8). It makes no stationarity assumption, but its displacement depends on the high-pass corner, and it has no coherence to say how far to trust a channel.
 - **Single input along one axis per run.** Shapes from separate runs can't be combined unless they share a common reference.
 - **One phase reference.** One reference channel per run: the control, one named control among several (§7), or one field reference. Multi-reference processing (several independent inputs at once, e.g. MIMO shaker tests) is not supported.
 - **ODS, not modes.** For modal parameters (fₙ, ζ, clean shapes for FE correlation), fit the transmissibilities with a modal-fit tool, e.g. MATLAB `modalfit` or a rational-fraction / pLSCF fit.

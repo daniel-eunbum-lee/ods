@@ -14,6 +14,8 @@ The Python tool refuses any of these files (and `truth.npz`) if it is a link tha
 
 CSV headers are case-insensitive, and surrounding spaces are trimmed.
 
+The same folder serves both the spectral ODS (`ods run`) and the time-domain ODS for shock and other transients (`ods transient`). There is nothing extra to add.
+
 ## `test.json`
 
 ```json

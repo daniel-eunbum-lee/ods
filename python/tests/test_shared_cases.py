@@ -15,6 +15,7 @@ import scipy.io
 
 from ods.io import load_test
 from ods.pipeline import run
+from ods.transient import run_transient
 
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata"
 if not TESTDATA.is_dir():  # e.g. tests run from an sdist, which does not ship the shared data
@@ -51,6 +52,29 @@ def _actuals(res) -> dict[str, np.ndarray]:
     }
 
 
+def _transient_actuals(res) -> dict[str, np.ndarray]:
+    """The quantities a "pipeline": "transient" case may check. Event indices are 1-based."""
+    return {
+        "tr_t": res.t,
+        "tr_disp": res.disp,
+        "tr_acc_el": res.acc_el,
+        "tr_disp_el": res.disp_el,
+        "tr_table_disp": res.table_disp,
+        "tr_event_index": np.array([e.index + 1 for e in res.events], dtype=float),
+        "tr_event_t": np.array([e.t for e in res.events]),
+    }
+
+
+def _run_case(spec: dict) -> dict[str, np.ndarray]:
+    """Run the case's pipeline: spectral (the default) or transient (``"pipeline": "transient"``)."""
+    opts = spec["options"]
+    test = load_test(TESTDATA / spec["input"])
+    if spec.get("pipeline", "spectral") == "transient":
+        res = run_transient(test, t0=opts["t0"], t1=opts["t1"], hp=opts["hp"], n_events=opts["n_events"], min_spacing=opts["min_spacing"])
+        return _transient_actuals(res)
+    return _actuals(run(test, df=float(opts["df"]), band=tuple(opts["band"])))
+
+
 def assert_close(actual, expected, check: dict) -> None:
     """|actual - expected| <= atol + atol_fullscale * max|expected| + rtol * |expected|, element-wise."""
     a = np.asarray(actual).ravel()
@@ -75,10 +99,8 @@ def evaluated():
     def get(path: Path):
         if path.name not in cache:
             spec = json.loads(path.read_text())
-            opts = spec["options"]
-            res = run(load_test(TESTDATA / spec["input"]), df=float(opts["df"]), band=tuple(opts["band"]))
             golden = scipy.io.loadmat(TESTDATA / spec["expected"])
-            cache[path.name] = (spec, _actuals(res), golden)
+            cache[path.name] = (spec, _run_case(spec), golden)
         return cache[path.name]
 
     return get
@@ -104,6 +126,7 @@ def test_case_specs_are_well_formed():
         assert spec["id"] == path.stem, f"{path.name}: id must equal the file name"
         assert (TESTDATA / spec["input"]).is_dir() and (TESTDATA / spec["expected"]).is_file(), path.name
         assert spec["checks"], f"{path.name}: a case with no checks would pass vacuously"
+        assert spec.get("pipeline", "spectral") in ("spectral", "transient"), f"{path.name}: unknown pipeline"
         for check in spec["checks"]:
             assert list(check) == required, f"{path.name}: {check}"
 

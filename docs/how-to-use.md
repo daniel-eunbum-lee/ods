@@ -8,7 +8,8 @@ This guide covers installing the tool, running the built-in demo, preparing your
 - [4. Process your own test](#4-process-your-own-test)
 - [5. Read the outputs](#5-read-the-outputs)
 - [6. Tuning options](#6-tuning-options)
-- [7. Troubleshooting](#7-troubleshooting)
+- [7. Shock and other transients: `ods transient`](#7-shock-and-other-transients-ods-transient)
+- [8. Troubleshooting](#8-troubleshooting)
 
 ---
 
@@ -189,7 +190,41 @@ uv run ods run --help
 
 A synthetic test can be adjusted too: `uv run ods synth --axis X --duration 120 --seed 7 --format csv`.
 
-## 7. Troubleshooting
+## 7. Shock and other transients: `ods transient`
+
+For a shock, a drop or any other single event, the spectral ODS above does not fit: it assumes stationary data. `ods transient` reads the same test folder and shows the deflection at each instant instead ([method §8](method.md#8-time-domain-ods-for-transients-shock)).
+
+```powershell
+uv run ods synth --shock --out data/shock                 # synthetic 11 ms, 20 g half-sine on the box
+uv run ods transient data/shock --out outputs/shock --hp 10
+```
+
+It prints the largest-deflection instants ("events") and writes:
+
+| File | Contents |
+|---|---|
+| `ods_transient_viewer.html` | Time slider, Play, Absolute / Relative / Elastic and Displacement / Acceleration, the channel time histories with the events marked |
+| `transient_events.csv` | One row per (event, response channel): time, acceleration and displacement in every view |
+| `transient_time_histories.csv` | Event-view displacement (elastic, or absolute for field data) vs. time, decimated like the viewer |
+| `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_R`, `event_*`, and the settings used (`hp`, `lp`, `baseline`, `t0`, `t1`) |
+
+| Option | Default | Use it when |
+|---|---|---|
+| `--t0`, `--t1` | whole record | The record is long: keep the event with quiet time before and after it |
+| `--hp` | 5 Hz | **Always check this one.** Displacement is integrated, so low frequencies (noise, drift) are amplified. Set it to about ¼ of the lowest mode you care about. Lower it for amplitudes of slow isolator motion on clean data; raise it for cleaner elastic shapes. See the table in [method §8](method.md#8-time-domain-ods-for-transients-shock) |
+| `--lp` | none | High-frequency noise or aliasing clutters the acceleration view |
+| `--baseline` | 5 % of the window | The pre-event part is shorter or longer; 0 turns offset removal off |
+| `--n-events`, `--min-spacing` | 5, 10 ms | More or fewer instants, or instants closer together |
+| `--max-points` | 4000 | Samples kept in the viewer and the time-history CSV (every k-th, plus the events) |
+
+Sanity checks:
+
+1. Heed the warning about a window shorter than 2/hp: lengthen the window or raise `--hp`. The response should also have died away before the window ends.
+2. The quiet time before the event should show near-zero motion. A slow drift there means `--hp` is too low, or the baseline span includes the event.
+3. The table displacement from a shock with a net velocity change grows without bound. The high-pass bends it back to zero, so judge the Absolute displacement view with that in mind. Relative and Elastic views are not affected.
+4. An event at the very start or end of the window sits in the taper. Widen the window.
+
+## 8. Troubleshooting
 
 | Symptom | Likely cause, and the fix |
 |---|---|
@@ -204,3 +239,5 @@ A synthetic test can be adjusted too: `uv run ods synth --axis X --duration 120 
 | Shape looks like a travelling wave (low MPC) | Two modes close together. ODS is showing the real mix; use a modal fit if you need them separated |
 | A node moves opposite to its neighbours at the first mode | Sensor direction sign wrong in `channels.csv` |
 | Relative view shows the whole unit moving uniformly at high frequency | This is expected for isolated units: it's the table moving underneath. Switch to Elastic |
+| `ods transient`: the displacement drifts or swings slowly before the event | `--hp` is too low for the noise or offset in the data: raise it, or check the baseline span |
+| `ods transient`: shapes are fine but amplitudes look low | `--hp` removes part of slow (isolator) motion: lower it if the data are clean (see method §8) |

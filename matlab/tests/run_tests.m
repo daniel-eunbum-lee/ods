@@ -15,6 +15,7 @@ function varargout = run_tests(mode)
         @testFindPeaksPlateau, @testFindPeaksBandEdge, @testSplitCsvLine, @testSkewedControl, ...
         @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
+        @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, ...
         @testSharedCases, @testEndToEndSynthetic};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
     if nargin > 0
@@ -597,6 +598,145 @@ function testSafeOutput()
     check(numel(strfind(html, '</script>')) == 2, 'nothing injected after the data block');
 end
 
+function testTransientFilter()
+    % Zero-phase band-pass, the integration scale (1 g at 50 Hz = 99.36 um, in antiphase) and
+    % the event rule (Python: tests/test_transient.py).
+    nfft = 4096; fs = 1000;
+    f = (0:nfft / 2)' * fs / nfft;
+    H = ods.transientFilter(nfft, fs, 10, 200);
+    check(H(1) == 0 && isreal(H), 'H real with H(0) = 0');
+    [~, k] = min(abs(f - 10)); checkClose(H(k), 1 / sqrt(2), 0, 0.01, 'H at hp');
+    [~, k] = min(abs(f - 200)); checkClose(H(k), 1 / sqrt(2), 0, 0.01, 'H at lp');
+    fs = 5120;
+    t = (0:4 * fs - 1)' / fs;
+    a = sin(2 * pi * 50 * t);
+    [acc, d] = ods.integrateAccel(a, fs, 2, [], 'g', 0);
+    mid = fs + 1:3 * fs;
+    B = [sin(2 * pi * 50 * t(mid)), cos(2 * pi * 50 * t(mid))];
+    sc = B \ d(mid);
+    expected = ods.G0() / (2 * pi * 50) ^ 2 * 1e3;
+    checkClose(sc(1), -expected, 2e-3, 0, 'sine displacement amplitude and sign');
+    check(abs(sc(2)) < 1e-3 * expected, 'no quadrature part');
+    check(max(abs(acc(mid) - a(mid))) < 1e-3, '50 Hz is in the pass band');
+    v = [0 1 0 5 0 0 4 4 0 3 0 0];
+    check(isequal(ods.findEvents(v, 10, 1), [4 7 10 2]), 'events largest first, plateau at its start');
+    check(isequal(ods.findEvents(v, 10, 3), [4 7 10]), 'events at least minSep apart');
+    check(isempty(ods.findEvents(zeros(1, 5), 3, 1)), 'no events in a flat line');
+end
+
+function test = shockTest()
+    here = fileparts(mfilename('fullpath'));
+    test = ods.loadTest(fullfile(here, '..', '..', 'testdata', 'data', 'parity-shock'));
+end
+
+function testTransientViews()
+    % Pure rigid motion has no elastic part; an inverted control gives the same views; bad
+    % options are rejected by name.
+    test = shockTest();
+    fs = test.fs; n = size(test.data, 1);
+    t = (0:n - 1)' / fs;
+    hs = @(t0, w, p) p * sin(pi * (t - t0) / w) .* (t >= t0 & t <= t0 + w);
+    b = hs(0.1, 0.011, 20);
+    v = [hs(0.12, 0.02, 3), -hs(0.13, 0.03, 2), zeros(n, 1)];
+    alpha = [zeros(n, 1), hs(0.11, 0.025, 40), hs(0.14, 0.02, -25)];
+    rig = test;
+    for c = 1:size(test.data, 2)
+        d = test.channelDirs(c, :);
+        if c == test.control
+            rig.data(:, c) = b * (d * test.excitation(:));
+        else
+            p = test.nodeXyz(test.nodeIds == test.channelNodes(c), :);
+            accv = b * test.excitation(:)' + v + cross(alpha, repmat(p, n, 1), 2);
+            rig.data(:, c) = accv * d';
+        end
+    end
+    r = ods.runTransient(rig, struct('hp', 4));   % 0.5 s record: hp >= 4 Hz avoids the short-window warning
+    resp = test.responses;
+    check(max(max(abs(r.dispRel(:, resp)))) > 0.01, 'rigid motion is there in the relative view');
+    check(max(abs(r.dispEl(:))) < 1e-9 * max(abs(r.dispRel(:))), 'rigid motion has no elastic part');
+
+    ref = ods.runTransient(test);
+    inv = test;
+    inv.data(:, test.control) = -test.data(:, test.control);
+    inv.channelDirs(test.control, :) = -test.channelDirs(test.control, :);
+    r = ods.runTransient(inv);
+    check(max(abs(r.dispEl(:) - ref.dispEl(:))) < 1e-9 * max(abs(ref.dispEl(:))), 'inverted control: same elastic view');
+    check(isequal([r.events.index], [ref.events.index]), 'inverted control: same events');
+    check(strcmp(ref.eventView, 'elastic') && numel(ref.events) == 5, 'five elastic events by default');
+
+    lastwarn('');
+    ods.runTransient(test, struct('t0', 0.08, 't1', 0.2));   % prints the expected warning
+    [msg, id] = lastwarn();
+    check(strcmp(id, 'ods:runTransient:shortWindow') && ~isempty(strfind(msg, '2/hp')), 'short window warns'); %#ok<STREMP>
+    bad = {struct('hp', 0), 'hp must'; struct('hp', 10, 'lp', 5), 'lp must'; struct('t0', 0.3, 't1', 0.3), 'Window must'; ...
+        struct('t0', 0.3, 't1', 0.31), 'at least 64'; struct('baseline', -1), 'baseline must'};
+    for i = 1:size(bad, 1)
+        try
+            ods.runTransient(test, bad{i, 1});
+            check(false, 'option %d should be rejected', i);
+        catch err
+            check(~isempty(strfind(err.message, bad{i, 2})), 'message "%s" lacks "%s"', err.message, bad{i, 2}); %#ok<STREMP>
+        end
+    end
+end
+
+function testTransientField()
+    % Without a control: absolute view only, and the absolute motion does not depend on the roles.
+    test = shockTest();
+    shaker = ods.runTransient(test);
+    keep = setdiff(1:numel(test.channelNames), test.control);
+    f = test;
+    f.data = test.data(:, keep);
+    f.channelNames = test.channelNames(keep);
+    f.channelNodes = test.channelNodes(keep);
+    f.channelDirs = test.channelDirs(keep, :);
+    f.control = [];
+    f.controls = zeros(1, 0);
+    f.reference = find(strcmp(f.channelNames, 'N5Z'));
+    f.responses = 1:numel(keep);
+    f.excitation = zeros(1, 0);
+    r = ods.runTransient(f);
+    check(isempty(r.dispEl) && isempty(r.rigidR) && strcmp(r.eventView, 'absolute'), 'absolute view only');
+    checkClose(r.disp, shaker.disp(:, keep), 0, 1e-12, 'absolute displacement is role-independent');
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    ods.exportTransient(r, d);
+    fid = fopen(fullfile(d, 'transient_results.mat'), 'r');
+    head = fread(fid, [1 19], '*char');
+    fclose(fid);
+    check(strcmp(head, 'MATLAB 5.0 MAT-file'), 'transient_results.mat is a v7 MAT-file (readable by MATLAB and scipy)');
+    m = load(fullfile(d, 'transient_results.mat'));
+    check(~isfield(m, 'disp_elastic_mm') && strcmp(m.reference_role, 'reference'), 'no elastic arrays saved');
+    html = ods.readText(ods.buildTransientViewer(r, fullfile(d, 'v.html')));
+    check(~isempty(strfind(html, '"control":-1')), 'viewer told there is no control'); %#ok<STREMP>
+end
+
+function testTransientSafeOutput()
+    % Hostile channel names stay in their own CSV cell and cannot act as markup in the viewer.
+    test = shockTest();
+    resp = test.responses;
+    test.channelNames{resp(1)} = '=HYPERLINK("x")';
+    test.channelNames{resp(2)} = '<!--<script>';
+    r = ods.runTransient(test, struct('nEvents', 2));
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    ods.exportTransient(r, d, 100);
+    ev = ods.readText(fullfile(d, 'transient_events.csv'));
+    check(~isempty(strfind(ev, ',"''=HYPERLINK(""x"")",')), 'formula name defused and quoted'); %#ok<STREMP>
+    lines = regexp(strtrim(ev), '\n', 'split');
+    check(numel(lines) == 1 + 2 * numel(resp), 'one row per event and response channel');
+    hist = ods.readText(fullfile(d, 'transient_time_histories.csv'));
+    check(numel(regexp(strtrim(hist), '\n', 'split')) <= 1 + 100 + 2, 'time histories decimated');
+    html = ods.readText(ods.buildTransientViewer(r, fullfile(d, 'v.html'), '<b>title</b>', 100));
+    check(~any(html == char(13)), 'viewer written with LF only (its CSP hashes the LF script)');
+    tag = '<script id="ods-data" type="application/json">';
+    i0 = strfind(html, tag) + numel(tag);
+    i1 = strfind(html(i0:end), '</script>');
+    block = html(i0:i0 + i1(1) - 2);
+    check(~any(block == '<') && ~any(block == '>') && ~any(block == '&'), 'no markup characters in the data block');
+    check(numel(strfind(html, '</script>')) == 2, 'nothing injected after the data block');
+end
+
 function testSharedCases()
     % Runs every language-neutral case in testdata/cases (the Python runner reads the same files).
     % Comparison rule, per element: |actual - expected| <= atol + atol_fullscale*max|expected| + rtol*|expected|.
@@ -610,8 +750,15 @@ function testSharedCases()
         check(~isempty(spec.checks), '%s: a case with no checks would pass vacuously', spec.id);
         golden = load(fullfile(root, spec.expected));
         test = ods.loadTest(fullfile(root, spec.input));
-        res = ods.runPipeline(test, struct('df', spec.options.df, 'band', spec.options.band(:)'));
-        actual = sharedActuals(res);
+        if isfield(spec, 'pipeline') && strcmp(spec.pipeline, 'transient')
+            o = spec.options;
+            res = ods.runTransient(test, struct('t0', o.t0, 't1', o.t1, 'hp', o.hp, 'nEvents', o.n_events, ...
+                'minSpacing', o.min_spacing));
+            actual = transientActuals(res);
+        else
+            res = ods.runPipeline(test, struct('df', spec.options.df, 'band', spec.options.band(:)'));
+            actual = sharedActuals(res);
+        end
         for c = 1:numel(spec.checks)
             ch = spec.checks(c);
             check(isfield(actual, ch.quantity), '%s: runner does not expose quantity %s', spec.id, ch.quantity);
@@ -642,6 +789,17 @@ function a = sharedActuals(res)
     a.peak_f = [res.peaks.f];
     a.peak_mpc = [res.peaks.mpc];
     a.peak_coh = [res.peaks.coh];
+end
+
+function a = transientActuals(res)
+    % The quantities a "pipeline": "transient" case may check (event indices are 1-based).
+    a.tr_t = res.t;
+    a.tr_disp = res.disp;
+    a.tr_acc_el = res.accEl;
+    a.tr_disp_el = res.dispEl;
+    a.tr_table_disp = res.tableDisp;
+    a.tr_event_index = [res.events.index];
+    a.tr_event_t = [res.events.t];
 end
 
 function testEndToEndSynthetic()
