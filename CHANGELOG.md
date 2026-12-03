@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 Adds PNG and GIF export to both HTML viewers, and a time-domain demo.
 
