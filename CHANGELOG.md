@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 Adds SVD noise removal to the time-domain ODS. It is **on by default**, so `ods transient` / `ods.runTransient` results change.
 
