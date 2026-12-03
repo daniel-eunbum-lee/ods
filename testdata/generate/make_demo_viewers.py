@@ -1,10 +1,13 @@
-"""Rebuild the two demo viewers in docs/demo/ (run from python/: ``uv run python ../testdata/generate/make_demo_viewers.py``).
+"""Rebuild the three demo viewers in docs/demo/ (run from python/: ``uv run python ../testdata/generate/make_demo_viewers.py``).
 
 * ods_viewer.html           the box-on-isolators synthetic test (``ods synth`` + ``ods run`` defaults)
 * ods_viewer_cantilever.html the base-driven cantilever of the analytical benchmark, same seed, record
                              length and settings as ``python/tests/test_benchmark_cantilever.py``
+* ods_transient_viewer.html  the box under the ``ods synth --shock`` defaults (11 ms, 20 g half-sine in Z),
+                             processed by ``ods transient --t0 0.05 --t1 0.6 --hp 10 --max-points 1500``
+                             (every 2nd sample shown, to keep the page small)
 
-Regenerate both whenever viewer_template.html or the processing changes, so the demos never lag behind the tool.
+Regenerate them whenever a viewer template or the processing changes, so the demos never lag behind the tool.
 """
 
 from __future__ import annotations
@@ -15,8 +18,9 @@ from pathlib import Path
 
 from ods.io import load_test
 from ods.pipeline import run
-from ods.synth import build_box_model, simulate, write_test
-from ods.viewer import build_viewer
+from ods.synth import build_box_model, simulate, simulate_shock, write_test
+from ods.transient import run_transient
+from ods.viewer import build_transient_viewer, build_viewer
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "docs" / "demo"
@@ -47,6 +51,16 @@ def main() -> None:
             run(load_test(cant), df=bm.DF, band=bm.BAND),
             DEMO / "ods_viewer_cantilever.html",
             title="Aluminium cantilever, 200 x 25 x 3 mm (analytical benchmark)",
+        )
+
+        shock = Path(tmp) / "shock"
+        # defaults of `ods synth --shock`: Z axis, 5120 Hz, 1 s, 11 ms 20 g half-sine at 0.1 s, seed 1
+        write_test(shock, model, simulate_shock(model), fmt="npz")
+        build_transient_viewer(
+            run_transient(load_test(shock), t0=0.05, t1=0.6, hp=10.0),
+            DEMO / "ods_transient_viewer.html",
+            title="Box on isolators (synthetic, 20 g half-sine in Z)",
+            max_points=1500,
         )
     for p in sorted(DEMO.glob("*.html")):
         print(f"{p.relative_to(ROOT)}  {p.stat().st_size / 1e6:.2f} MB")
