@@ -8,19 +8,27 @@ function res = runTransient(test, opts)
 %     baseline   offset-removal span at the window start, s (default 5 % of the window; 0: none)
 %     nEvents    instants of largest deflection to report (5)
 %     minSpacing minimum time between events, s (0.01)
+%     svd        remove spatially incoherent noise with a truncated SVD (true)
+%     svdRank    directions the SVD keeps ([]: automatic, see ods.svdProjector)
 %
 %   Fields of res: test, t (N x 1, s), window [t0 t1], hp, lp, baseline (s used), acc and disp
 %   (filtered acceleration in test units and displacement in mm, N x nch, absolute), accRel,
 %   dispRel, accEl, dispEl (relative to the table / rigid body removed; [] for field data),
 %   tableAcc, tableDisp (N x 1, gain-corrected average of the controls along e), rigidR,
 %   events (struct array: index (1-based, in the window), t, normMm, channel), minSpacing and
-%   eventView ('elastic' with a control, else 'absolute'). See docs/method.md section 8.
+%   eventView ('elastic' with a control, else 'absolute'). SVD fields: svd, svdRank, svdRankAuto,
+%   svdDirs, svdS (singular values of the event-view acceleration), svdNoise (nresp x nresp N:
+%   clean(:, resp) = raw(:, resp) - raw(:, resp) * N in every view; computed even with svd false),
+%   eventsRaw and eventsSvd (the events without and with the cleaning), accRaw and dispRaw (the
+%   absolute arrays before the cleaning; [] with svd false). See docs/method.md section 8.
     if nargin < 2, opts = struct(); end
     fs = test.fs;
     hp = getOpt(opts, 'hp', 5);
     lp = getOpt(opts, 'lp', []);
     nEvents = getOpt(opts, 'nEvents', 5);
     minSpacing = getOpt(opts, 'minSpacing', 0.01);
+    doSvd = getOpt(opts, 'svd', true);
+    svdRank = getOpt(opts, 'svdRank', []);
     if ~(isscalar(hp) && isfinite(hp) && hp > 0 && hp < fs / 2)
         error('ods:runTransient', 'hp must be a high-pass corner between 0 and fs/2 = %g Hz, got %g', fs / 2, hp);
     end
@@ -32,6 +40,13 @@ function res = runTransient(test, opts)
     end
     if ~(isscalar(minSpacing) && isfinite(minSpacing) && minSpacing >= 0)
         error('ods:runTransient', 'minSpacing must be >= 0 s');
+    end
+    if ~(isscalar(doSvd) && (islogical(doSvd) || (isnumeric(doSvd) && any(doSvd == [0 1]))))
+        error('ods:runTransient', 'svd must be true or false');
+    end
+    doSvd = logical(doSvd);
+    if ~isempty(svdRank) && ~(isscalar(svdRank) && isnumeric(svdRank) && isfinite(svdRank) && svdRank >= 1 && svdRank == round(svdRank))
+        error('ods:runTransient', 'svdRank must be a positive integer or [] (automatic)');
     end
 
     if ~isfield(test, 'reference') || isempty(test.reference), test.reference = test.control; end   % hand-built struct
@@ -52,7 +67,7 @@ function res = runTransient(test, opts)
         error('ods:runTransient', 'Window holds %d samples; at least 64 are needed', n);
     end
     nch = size(test.data, 2);
-    need = 10 * n * nch * 8;  % peak use: the six results plus the copies made on the way
+    need = 13 * n * nch * 8;  % peak use: the six results, the raw copies for the viewer, and the unchunked copies made on the way
     maxBytes = 8 * 2^30;      % the same limit as Python (ods.io.MAX_TIME_DATA_BYTES)
     if need > maxBytes
         error('ods:runTransient', ['Window would need %.3g GiB of memory, above the %.3g GiB limit; ' ...
@@ -110,7 +125,8 @@ function res = runTransient(test, opts)
     if ~hasControl
         res.accRel = []; res.dispRel = []; res.accEl = []; res.dispEl = [];
         res.tableAcc = []; res.tableDisp = []; res.rigidR = [];
-        res.events = events(dsp, resp, res.t, nEvents, minSep);
+        res = svdClean(res, acc, eye(numel(resp)), resp, dsp, res.t, nEvents, minSep, doSvd, svdRank, ...
+            {'acc', 'disp'});
         res.eventView = 'absolute';
         return
     end
@@ -128,8 +144,54 @@ function res = runTransient(test, opts)
     res.accEl(:, resp) = res.accRel(:, resp) * R.';
     res.dispEl(:, resp) = res.dispRel(:, resp) * R.';
     res.rigidR = R;
-    res.events = events(res.dispEl, resp, res.t, nEvents, minSep);
+    % The subspace comes from the elastic acceleration (broadband sensor noise spreads over every
+    % direction there); R - P removes the same part from the absolute, relative and elastic views.
+    res = svdClean(res, res.accEl, R, resp, res.dispEl, res.t, nEvents, minSep, doSvd, svdRank, ...
+        {'acc', 'disp', 'accRel', 'dispRel', 'accEl', 'dispEl'});
     res.eventView = 'elastic';
+end
+
+function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRank, fields)
+    % Noise matrix keep - P (keep: R with a control, I without), events with and without the
+    % cleaning, and (doSvd) the cleaning itself, in every view named in fields.
+    [P, s, dirs, rank, rankAuto] = ods.svdProjector(x, svdRank, resp);
+    if isempty(svdRank) && dirs > 0 && rank == 0
+        % Nothing stands above the noise: P = 0 would wipe out all the elastic motion and leave
+        % events picked from rounding residue. Keep every direction (as Python does).
+        if doSvd, warning('ods:runTransient:noStructure', ['No channel direction stands above the noise level, so the SVD ' ...
+            'leaves the data unchanged; check the window holds the event, or set svdRank']); end
+        P = keep;
+        rank = dirs;   % reports the data's directions; N = 0 either way
+    elseif doSvd && isempty(svdRank) && dirs > 0 && dirs < 10
+        warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
+            'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], dirs);
+    end
+    N = keep - P;
+    res.svd = doSvd;
+    res.svdRank = rank;
+    res.svdRankAuto = rankAuto;
+    res.svdDirs = dirs;
+    res.svdS = s;
+    res.svdNoise = N;
+    res.eventsRaw = events(u, resp, t, nEvents, minSep);
+    clean = u;
+    clean(:, resp) = u(:, resp) - u(:, resp) * N;
+    res.eventsSvd = events(clean, resp, t, nEvents, minSep);
+    clear clean
+    if doSvd
+        res.accRaw = res.acc;
+        res.dispRaw = res.disp;
+        for k = 1:numel(fields)
+            a = res.(fields{k});
+            a(:, resp) = a(:, resp) - a(:, resp) * N;
+            res.(fields{k}) = a;
+        end
+        res.events = res.eventsSvd;
+    else
+        res.accRaw = [];
+        res.dispRaw = [];
+        res.events = res.eventsRaw;
+    end
 end
 
 function ev = events(u, resp, t, nEvents, minSep)

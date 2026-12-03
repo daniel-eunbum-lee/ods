@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mQcYC7Xa2DfQl/b3fM17WXUReBejdq0ir2Zi7GJyKTs='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qdfexMTSsg5g+ENmEWYomGIxHbT36KOB5ICdAvzs8Lc='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Transient ODS Viewer</title>
 <style>
@@ -130,6 +130,10 @@ tbody tr { cursor: pointer; }
         <button data-qty="disp" class="on" title="Displacement, mm (integrated with the high-pass filter shown above)">Displacement</button>
         <button data-qty="acc" title="Filtered acceleration (no integration)">Acceleration</button>
       </div>
+      <div class="seg" role="group" aria-label="Noise removal">
+        <button data-svd="1" title="Spatially incoherent noise removed: only the dominant spatial directions of the elastic acceleration (truncated SVD) are kept">SVD on</button>
+        <button data-svd="0" title="As filtered and integrated, with all the sensor noise">SVD off</button>
+      </div>
       <button id="play">Play</button>
       <button id="gif" title="Animated GIF of the shape over the time range set here (at most 240 frames, current view, amplitude and camera)">GIF</button>
       <label class="ctl">from <input id="gifFrom" class="tnum" type="number" step="any"> to <input id="gifTo" class="tnum" type="number" step="any"> s</label>
@@ -191,26 +195,35 @@ const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n
 const HAS_CTRL = D.meta.control >= 0;
 const CTRLS = D.meta.controls || [];
 const resp = D.resp;
+// SVD noise removal: view_clean = view - view[resp] N over the response channels (N symmetric).
+// The page embeds the raw data, N and the events of both states, so it can switch either way.
+const SVD_N = D.svdN || [];
+const EVENTS = { true: D.events, false: D.eventsRaw || D.events };
+const HAS_SVD = SVD_N.length === resp.length && resp.length > 0;
 
 // ---------- state ----------
 const S = {
-  k: D.events.length ? D.events[0].i : 0,
+  svd: HAS_SVD && !!D.meta.svd,
   mode: HAS_CTRL ? "el" : "abs", qty: "disp", playing: false, gain: 1, rate: 0.01,
   yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1, labels: false, selCh: -1, tPlay: 0,
 };
+D.events = EVENTS[S.svd];
+S.k = D.events.length ? D.events[0].i : 0;
 
 // ---------- numerics ----------
 /** d.e for each channel: the table's contribution to an absolute reading. */
 const dDotE = D.ch.map(c => HAS_CTRL ? c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2] : 0);
 /**
  * Per-view channel time histories, built once per (view, quantity):
- *  abs: as measured (filtered);  rel: x - (d.e) x_table;  el: R rel over the response channels.
+ *  abs: as measured (filtered);  rel: x - (d.e) x_table;  el: R rel over the response channels;
+ *  with S.svd, each then minus view[resp] N (one matrix serves all three views: the rigid motion
+ *  is in the null space of N).
  * The filter and integration are linear and identical for every channel, so applying the views
  * after them is the same as before them.
  */
 const viewCache = {};
 function viewArrays(mode, qty) {
-  const key = mode + qty;
+  const key = mode + qty + S.svd;
   if (viewCache[key]) return viewCache[key];
   const src = qty === "acc" ? D.acc : D.disp;
   const table = qty === "acc" ? D.tableAcc : D.tableDisp;
@@ -226,6 +239,15 @@ function viewArrays(mode, qty) {
     }));
     for (let c = 0; c < NCH; c++) if (!resp.includes(c)) out[c].fill(0);
     resp.forEach((c, a) => { out[c] = el[a]; });
+  }
+  if (S.svd) {
+    const noise = resp.map(() => new Float64Array(NT));
+    resp.forEach((_, a) => resp.forEach((cb, b) => {
+      const w = SVD_N[a][b]; if (w === 0) return;
+      const s = out[cb], d = noise[a];
+      for (let k = 0; k < NT; k++) d[k] += w * s[k];
+    }));
+    resp.forEach((c, a) => { const d = out[c], n = noise[a]; for (let k = 0; k < NT; k++) d[k] -= n[k]; });
   }
   return (viewCache[key] = out);
 }
@@ -252,7 +274,7 @@ function nodeVectors(k) {
 /** Channel norm over the response channels, per sample, for the current view and quantity. */
 const normCache = {};
 function normCurve() {
-  const key = S.mode + S.qty;
+  const key = S.mode + S.qty + S.svd;
   if (normCache[key]) return normCache[key];
   const v = viewArrays(S.mode, S.qty), out = new Float64Array(NT);
   for (const c of resp) for (let k = 0; k < NT; k++) out[k] += v[c][k] * v[c][k];
@@ -262,7 +284,7 @@ function normCurve() {
 /** Largest node displacement over the window: one fixed drawing scale, so the motion is to scale in time. */
 const scaleCache = {};
 function windowMax() {
-  const key = S.mode + S.qty;
+  const key = S.mode + S.qty + S.svd;
   if (scaleCache[key] != null) return scaleCache[key];
   let m = 0;
   const step = Math.max(1, Math.floor(NT / 600));
@@ -516,6 +538,18 @@ function setQty(q) {
   document.querySelectorAll("[data-qty]").forEach(b => b.classList.toggle("on", b.dataset.qty === q));
   drawHist(); drawOverlay(); draw3d();
 }
+/** Switch the SVD noise removal; the events switch with it (they were picked from each state). */
+function setSvd(on) {
+  S.svd = HAS_SVD && on;
+  D.events = EVENTS[S.svd];
+  document.querySelectorAll("[data-svd]").forEach(b => b.classList.toggle("on", (b.dataset.svd === "1") === S.svd));
+  renderEvents(); updateTable(); drawHist(); drawOverlay(); draw3d();
+}
+document.querySelectorAll("[data-svd]").forEach(b => {
+  b.onclick = () => setSvd(b.dataset.svd === "1");
+  b.classList.toggle("on", (b.dataset.svd === "1") === S.svd);
+  if (!HAS_SVD) { b.disabled = true; b.title = "No SVD data in this page"; }
+});
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.querySelectorAll("[data-qty]").forEach(b => b.onclick = () => setQty(b.dataset.qty));
 if (!HAS_CTRL) {
@@ -573,7 +607,7 @@ const m = D.meta;
 document.getElementById("meta").textContent =
   `${m.title} · ${HAS_CTRL ? "input along " + ["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)] + (CTRLS.length > 1 ? ` (${CTRLS.length} controls, table = their average)` : "") : "no control: absolute view only"} · ` +
   `fs ${m.fs} Hz · window ${m.window[0]}–${m.window[1]} s · high-pass ${m.hp} Hz` + (m.lp ? ` · low-pass ${m.lp} Hz` : "") +
-  ` · baseline ${m.baseline} s` + (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.n_samples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
+  ` · baseline ${m.baseline} s` + (HAS_SVD ? ` · SVD keeps ${m.svd_rank} of ${m.svd_dirs} directions` : "") + (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.n_samples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
 
 // ---------- export (shared) ----------
 // Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
@@ -811,7 +845,7 @@ const QTY_NAME = { disp: "displacement", acc: "acceleration" };
 const readoutText = () => [...document.querySelectorAll(".readout > span:not(.legend3d)")]
   .map(e => e.textContent.replace(/\s+/g, " ").trim()).join(" · ");
 const stem = (what) => fileStem([m.title, "t" + D.t[S.k].toFixed(4) + "s", MODE_NAME[S.mode], S.qty, what]);
-const head = () => `${m.title} · ${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}`;
+const head = () => `${m.title} · ${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}` + (S.svd ? ` · SVD rank ${m.svd_rank}` : "");
 const histLayers = () => [document.getElementById("hist"), document.getElementById("histOv")];
 document.getElementById("png3d").onclick = () => savePng([[cv3]], [head(), readoutText()], stem("shape"));
 document.getElementById("pngHist").onclick = () =>

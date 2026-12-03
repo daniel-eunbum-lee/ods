@@ -141,13 +141,25 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
     significant figures: the elastic part can be ~1e-3 of the absolute motion it is the
     difference of, and 5 figures left 0.2 % error in it. Every k-th
     sample is kept (plus the event samples) so the page stays small; that is stated on the page.
+
+    The arrays are embedded **without** the SVD cleaning, with its noise matrix N (nresp x nresp)
+    and both event lists, so the page can switch the cleaning on and off; it opens in the state
+    ``res.svd`` names.
     """
-    from .transient import display_indices
+    from .transient import all_events, display_indices
 
     t = res.test
-    idx = display_indices(res.t.size, res.events, max_points)
+    idx = display_indices(res.t.size, all_events(res), max_points)
     pos = {int(i): j for j, i in enumerate(idx)}
     step = max(1, int(np.ceil(res.t.size / max_points)))
+    # The cleaning is a projection (N is idempotent), so the raw arrays cannot be rebuilt from the
+    # cleaned ones: run_transient keeps them.
+    acc = res.acc if res.acc_raw is None else res.acc_raw
+    disp = res.disp if res.disp_raw is None else res.disp_raw
+
+    def ev(events):
+        return [{"i": pos[e.index], "t": e.t, "norm": e.norm_mm, "ch": e.channel} for e in (res.events if events is None else events)]
+
     data = {
         "meta": {
             "title": title,
@@ -164,12 +176,17 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
             "event_view": res.event_view,
             "n_samples": int(res.t.size),
             "step": step,
+            "svd": bool(res.svd),
+            "svd_rank": int(res.svd_rank),
+            "svd_dirs": int(res.svd_dirs),
         },
         "t": _rounded(res.t[idx], 9),
-        "acc": [_rounded(res.acc[idx, c], 7) for c in range(res.acc.shape[1])],
-        "disp": [_rounded(res.disp[idx, c], 7) for c in range(res.disp.shape[1])],
+        "acc": [_rounded(acc[idx, c], 7) for c in range(acc.shape[1])],
+        "disp": [_rounded(disp[idx, c], 7) for c in range(disp.shape[1])],
         "rigidR": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
-        "events": [{"i": pos[e.index], "t": e.t, "norm": e.norm_mm, "ch": e.channel} for e in res.events],
+        "svdN": np.round(res.svd_noise, 10).tolist() if res.svd_noise is not None else [],  # []: no switch
+        "events": ev(res.events_svd),
+        "eventsRaw": ev(res.events_raw),
         **_geometry(t),
     }
     if t.has_control:

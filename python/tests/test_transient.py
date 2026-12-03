@@ -4,6 +4,10 @@ Accuracy is checked two ways:
 * an SDOF under a half-sine base pulse, against an ODE solve that shares no code with the FFT
   path (the ODE set-up is itself checked against the closed-form undamped in-pulse response);
 * the synthetic box under a half-sine, against the modal truth (no filtering, no integration).
+
+The SVD noise removal (on by default) is checked on the same box: with sensor noise it restores
+the elastic event shapes that a low high-pass leaves noisy, without noise it changes nothing that
+matters, and one noise matrix cleans every view consistently.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import dataclasses
 import hashlib
 import json
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +31,10 @@ from ods.io import load_test
 from ods.shapes import mac
 from ods.synth import build_box_model, half_sine, simulate_shock, write_test
 from ods.transient import (
+    SVD_MIN_DIRECTIONS,
     export_transient,
+    gavish_donoho_omega,
+    svd_projector,
     find_events,
     freq_filter,
     integrate_and_filter,
@@ -291,9 +299,18 @@ def test_field_data_gives_the_absolute_view_only(shock, tmp_path):
     res = run_transient(field)
     assert res.acc_rel is None and res.disp_el is None and res.rigid_R is None and res.table_acc is None
     assert res.event_view == "absolute" and res.events
-    shaker = run_transient(test)
+    # Without the SVD, the absolute motion does not depend on the roles (with it, the subspace is
+    # taken from the absolute rather than the elastic acceleration, so it differs).
+    shaker = run_transient(test, svd=False)
     keep = [i for i in range(len(test.channel_names)) if i != test.control]
-    assert np.allclose(res.disp, shaker.disp[:, keep])  # absolute motion does not depend on the roles
+    assert np.allclose(res.disp_raw, shaker.disp[:, keep])
+    # Field data: the noise matrix is I - P over the responses, from the absolute acceleration.
+    N = res.svd_noise
+    assert res.svd and np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-12)
+    resp = field.responses
+    assert np.allclose(res.disp[:, resp], res.disp_raw[:, resp] - res.disp_raw[:, resp] @ N, atol=1e-12)
+    assert np.allclose(res.acc[:, resp], res.acc_raw[:, resp] - res.acc_raw[:, resp] @ N, atol=1e-12)
+    assert np.allclose(np.eye(resp.size) - N, svd_projector(res.acc_raw[:, resp])[0], atol=1e-12)
     export_transient(res, tmp_path)
     z = np.load(tmp_path / "transient_results.npz")
     assert not {"acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_R"} & set(z.files)
@@ -422,14 +439,27 @@ def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
     res = run_transient(test)
     data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html", title="<i>t</i>", max_points=500))
     assert data["meta"]["title"] == "<i>t</i>" and data["meta"]["step"] == int(np.ceil(res.t.size / 500))
-    assert len(data["t"]) <= 500 + len(res.events)
-    for e, ev in zip(res.events, data["events"]):
-        assert data["t"][ev["i"]] == pytest.approx(e.t, abs=1e-9)
-        el = np.array(data["disp"])[res.test.responses, ev["i"]] - np.array(data["tableDisp"])[ev["i"]] * (
-            res.test.channel_dirs[res.test.responses] @ res.test.excitation_axis
-        )
-        assert np.linalg.norm(np.array(data["rigidR"]) @ el) == pytest.approx(e.norm_mm, rel=1e-3)  # what the page computes
+    assert len(data["t"]) <= 500 + len(res.events_svd) + len(res.events_raw)
+    assert data["meta"]["svd"] is True and data["meta"]["svd_rank"] == res.svd_rank and data["meta"]["svd_dirs"] == res.svd_dirs
+    N = np.array(data["svdN"])
+    for events, key, svd in ((res.events_svd, "events", True), (res.events_raw, "eventsRaw", False)):
+        assert len(data[key]) == len(events)
+        for e, ev in zip(events, data[key]):
+            assert data["t"][ev["i"]] == pytest.approx(e.t, abs=1e-9)
+            # What the page computes: the raw arrays are embedded, then rel, el and (on) el - el N.
+            rel = np.array(data["disp"])[res.test.responses, ev["i"]] - np.array(data["tableDisp"])[ev["i"]] * (
+                res.test.channel_dirs[res.test.responses] @ res.test.excitation_axis
+            )
+            el = np.array(data["rigidR"]) @ rel
+            if svd:
+                el = el - N @ el
+            assert np.linalg.norm(el) == pytest.approx(e.norm_mm, rel=1e-3)
+    idx = np.rint((np.array(data["t"]) - res.t[0]) * test.fs).astype(int)  # the embedded samples
+    assert np.allclose(np.array(data["disp"]).T, res.disp_raw[idx], rtol=1e-6, atol=1e-6 * np.abs(res.disp_raw).max())
     assert len(data["acc"]) == len(test.channel_names) and data["meta"]["control"] == test.control
+    off = _viewer_data(build_transient_viewer(run_transient(test, svd=False), tmp_path / "off.html", max_points=500))
+    assert off["meta"]["svd"] is False and off["svdN"] == data["svdN"] and off["eventsRaw"] == data["eventsRaw"]
+    assert off["disp"] == data["disp"]  # the same raw data either way: only the opening state differs
 
 
 def test_transient_viewer_csp_allows_only_its_own_script():
@@ -447,6 +477,233 @@ def test_matlab_transient_viewer_template_matches_python():
     if not copy.exists():
         pytest.skip("MATLAB folder not present (e.g. an installed package)")
     assert copy.read_bytes() == TEMPLATE.read_bytes()
+
+
+# ---------- SVD noise removal ----------
+
+
+def _low_rank(n: int = 2000, nc: int = 30, rank: int = 4, noise: float = 0.01, seed: int = 0):
+    rng = np.random.default_rng(seed)
+    basis = np.linalg.qr(rng.standard_normal((nc, rank)))[0]
+    x = rng.standard_normal((n, rank)) * np.array([10.0, 6.0, 3.0, 1.5][:rank]) @ basis.T
+    return x + noise * rng.standard_normal((n, nc)), basis
+
+
+def test_gavish_donoho_omega_matches_the_paper():
+    # The paper's values: 4/sqrt(3) * ... -> about 2.858 for a square matrix, 1.43 in the thin limit
+    assert gavish_donoho_omega(1.0) == pytest.approx(2.858, abs=0.005)
+    assert gavish_donoho_omega(0.0) == pytest.approx(1.43)
+    assert gavish_donoho_omega(0.5) < gavish_donoho_omega(1.0)
+
+
+def test_svd_projector_finds_the_signal_subspace():
+    x, basis = _low_rank()
+    P, s, dirs, rank, rank_auto = svd_projector(x)
+    assert (dirs, rank, rank_auto) == (30, 4, 4)
+    assert np.all(np.diff(s) <= 0) and s.size == 30
+    assert np.allclose(P, P.T) and np.allclose(P @ P, P, atol=1e-12)
+    assert np.allclose(P @ basis, basis, atol=1e-3)  # the signal directions are kept
+    assert np.allclose(svd_projector(-x)[0], P, atol=1e-12)  # singular-vector signs do not matter
+    P2, _, _, r2, ra2 = svd_projector(x, rank=2)
+    assert (r2, ra2) == (2, 4) and np.trace(P2) == pytest.approx(2.0)
+    # Taking the Gram product of the whole array and then the columns is the same as slicing first
+    wide = np.hstack([np.ones((x.shape[0], 1)), x])
+    Pc, sc, *_ = svd_projector(wide, columns=np.arange(1, 31))
+    assert np.allclose(Pc, P, atol=1e-12) and np.allclose(sc, s)
+    # and the singular values match a full SVD to well within the Gram method's resolution
+    assert np.allclose(s, np.linalg.svd(x, compute_uv=False), rtol=1e-8)
+
+
+def test_svd_projector_ignores_null_directions_and_zero_data():
+    x, _ = _low_rank()
+    R = np.eye(30)
+    R[:6, :6] = 0.0  # as rigid-body removal: six directions are exactly null
+    P, s, dirs, rank, _ = svd_projector(x @ R)
+    assert dirs == 24 and rank >= 1 and np.allclose(R @ P, P, atol=1e-12)
+    P0, s0, d0, r0, ra0 = svd_projector(np.zeros((100, 5)))
+    assert (d0, r0, ra0) == (0, 0, 0) and not P0.any() and not s0.any()
+
+
+@pytest.mark.parametrize("rank", [0, 31, True, 2.0, -1])
+def test_svd_projector_rejects_bad_ranks(rank):
+    with pytest.raises(ValueError, match="svd_rank must be an integer from 1 to 30"):
+        svd_projector(_low_rank()[0], rank=rank)
+
+
+def test_svd_projector_rejects_bad_shapes():
+    with pytest.raises(ValueError, match="at least one channel"):
+        svd_projector(np.zeros((10, 0)))
+    with pytest.raises(ValueError, match="at least one channel"):
+        svd_projector(np.zeros(10))
+    with pytest.raises(ValueError, match="at least one channel"):
+        svd_projector(np.zeros((10, 3)), columns=np.array([], dtype=int))
+
+
+def test_svd_restores_the_event_shapes_at_a_low_high_pass(shock, record_metric):
+    """At hp = 2 Hz integrated sensor noise spoils the elastic shapes (MAC ~0.7); the SVD restores them."""
+    d, sim = shock
+    test = load_test(d)
+    resp = test.responses
+    raw, res = run_transient(test, hp=2.0, svd=False), run_transient(test, hp=2.0)
+    el = sim["shock"]["u_rel"] @ res.rigid_R.T
+    worst_raw = min(mac(raw.disp_el[e.index, resp], el[e.index]) for e in raw.events[:3])
+    worst = min(mac(res.disp_el[e.index, resp], el[e.index]) for e in res.events[:3])
+    record_metric("box_shock_event_mac_elastic_min_hp2_svd", worst, 0.99, op=">")
+    assert worst_raw < 0.9 and worst >= 0.99
+    err_raw = np.sqrt(np.mean((raw.disp_el[:, resp] - el) ** 2))
+    err = np.sqrt(np.mean((res.disp_el[:, resp] - el) ** 2))
+    assert err < 0.5 * err_raw  # rms error over the whole window at least halved
+    true_peak = int(np.argmax(np.linalg.norm(el, axis=1)))
+    assert abs(res.events[0].index - true_peak) <= 1
+
+
+def test_svd_leaves_noise_free_data_unchanged(shock_clean):
+    """Without noise the SVD changes the result by < 0.2 % of peak (it keeps 9 of 21 directions)."""
+    test = load_test(shock_clean[0])
+    with pytest.warns(UserWarning, match="shorter than 2/hp"):  # a negligible high-pass, on purpose
+        raw, res = run_transient(test, hp=0.1, svd=False), run_transient(test, hp=0.1)
+    assert 1 <= res.svd_rank < res.svd_dirs == test.responses.size - 6
+    for a, b in ((res.disp_el, raw.disp_el), (res.disp_rel, raw.disp_rel), (res.acc_el, raw.acc_el)):
+        assert np.max(np.abs(a - b)) < 2e-3 * np.max(np.abs(b))
+
+
+def test_svd_off_keeps_the_raw_arrays_and_the_same_noise_matrix(shock):
+    test = load_test(shock[0])
+    on, off = run_transient(test), run_transient(test, svd=False)
+    assert on.svd and not off.svd and off.acc_raw is None and off.disp_raw is None
+    assert np.array_equal(off.acc, on.acc_raw) and np.array_equal(off.disp, on.disp_raw)
+    assert np.array_equal(off.svd_noise, on.svd_noise) and off.svd_rank == on.svd_rank
+    assert off.events == off.events_raw == on.events_raw and on.events == on.events_svd == off.events_svd
+
+
+def test_one_noise_matrix_cleans_every_view(shock):
+    """R - P removes the same elastic noise from the absolute, relative and elastic views; the
+    rigid and table motion and the control channels are untouched."""
+    test = load_test(shock[0])
+    on, off = run_transient(test), run_transient(test, svd=False)
+    resp, N, R = test.responses, on.svd_noise, on.rigid_R
+    assert np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-10) and np.allclose(R @ N, N, atol=1e-10)
+    rigid = test.channel_dirs[resp] @ test.excitation_axis
+    assert np.max(np.abs(N @ rigid)) < 1e-10 * np.linalg.norm(rigid)  # the table's translation is not noise
+    for a_on, a_off in ((on.acc, off.acc), (on.disp, off.disp), (on.acc_rel, off.acc_rel),
+                        (on.disp_rel, off.disp_rel), (on.acc_el, off.acc_el), (on.disp_el, off.disp_el)):
+        scale = np.abs(a_off).max()
+        assert np.allclose(a_on[:, resp], a_off[:, resp] - a_off[:, resp] @ N, atol=1e-12 * scale)
+        assert np.array_equal(a_on[:, test.controls], a_off[:, test.controls])
+    assert np.allclose(on.disp - on.disp_rel, off.disp - off.disp_rel, atol=1e-12)  # same table motion removed
+    assert np.array_equal(on.table_disp, off.table_disp)
+    # the elastic view is the relative view projected on P
+    P = R - N
+    assert np.allclose(on.disp_el[:, resp], off.disp_rel[:, resp] @ P, atol=1e-12 * np.abs(off.disp_rel).max())
+
+
+def test_svd_rank_override(shock):
+    test = load_test(shock[0])
+    res = run_transient(test, svd_rank=6)
+    assert res.svd_rank == 6 and res.svd_rank_auto != 6
+    assert np.trace(res.rigid_R - res.svd_noise) == pytest.approx(6.0)
+    with pytest.raises(ValueError, match="svd_rank must be an integer from 1 to 21"):
+        run_transient(test, svd_rank=22)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [(dict(svd="yes"), "svd must be True or False"), (dict(svd_rank=0), "svd_rank must be a positive"),
+     (dict(svd_rank=2.5), "svd_rank must be a positive"), (dict(svd_rank=True), "svd_rank must be a positive")],
+)
+def test_bad_svd_options_are_rejected(shock, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        run_transient(load_test(shock[0]), **kwargs)
+
+
+def _few_channels(test, n_resp: int):
+    """The box test with the control and only the first ``n_resp`` response channels."""
+    keep = [test.control] + [int(c) for c in test.responses[:n_resp]]
+    names = [test.channel_names[i] for i in keep]
+    return dataclasses.replace(
+        test, data=test.data[:, keep], channel_names=names, channel_nodes=test.channel_nodes[keep],
+        channel_dirs=test.channel_dirs[keep], control=0, reference=0, controls=np.array([0]),
+    )
+
+
+def test_few_channel_directions_warn_unless_the_rank_is_set(shock):
+    test = _few_channels(load_test(shock[0]), 12)
+    with pytest.warns(UserWarning, match=r"Only \d+ independent channel directions"):
+        res = run_transient(test)
+    assert 0 < res.svd_dirs < SVD_MIN_DIRECTIONS
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_transient(test, svd_rank=2)
+        run_transient(test, svd=False, svd_rank=2)
+
+
+def test_svd_leaves_data_with_no_structure_unchanged(tmp_path):
+    """A shock too weak to stand above the sensor noise: rank 0 would wipe out the elastic
+    view and pick events from rounding residue, so the SVD warns and keeps every direction."""
+    model = build_box_model()
+    write_test(tmp_path / "weak", model, simulate_shock(model, peak=0.01))
+    test = load_test(tmp_path / "weak")
+    with pytest.warns(UserWarning, match="No channel direction stands above the noise"):
+        res = run_transient(test)
+    raw = run_transient(test, svd=False)
+    assert res.svd_rank_auto == 0 and res.svd_rank == res.svd_dirs and not res.svd_noise.any()
+    assert np.array_equal(res.disp_el, raw.disp_el) and res.events == raw.events
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert run_transient(test, svd_rank=2).svd_rank == 2  # an explicit rank is used as given
+
+
+def test_cli_reports_when_the_svd_finds_nothing(tmp_path, capsys):
+    model = build_box_model()
+    write_test(tmp_path / "weak", model, simulate_shock(model, peak=0.01))
+    for extra, state in (([], "none"), (["--no-svd"], "off")):
+        main(["transient", str(tmp_path / "weak"), "--out", str(tmp_path / "o"), *extra])
+        out = capsys.readouterr().out
+        assert f"SVD noise removal: {state} (no direction stands above the noise; the data are unchanged either way)" in out
+
+
+def test_hand_built_results_without_svd_fields_export_and_view(shock, tmp_path):
+    res = dataclasses.replace(run_transient(load_test(shock[0]), svd=False), svd_noise=None, svd_s=None,
+                              events_raw=None, events_svd=None, svd_rank=0, svd_dirs=0)
+    export_transient(res, tmp_path)
+    z = np.load(tmp_path / "transient_results.npz")  # loads without allow_pickle
+    assert not {"svd", "svd_s", "svd_noise"} & set(z.files)
+    data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html"))
+    assert data["svdN"] == [] and data["eventsRaw"] == data["events"]  # the page disables its switch
+
+
+def test_export_records_the_svd(shock, tmp_path):
+    test = load_test(shock[0])
+    res = run_transient(test, n_events=2)
+    export_transient(res, tmp_path / "on")
+    z = np.load(tmp_path / "on" / "transient_results.npz")
+    assert bool(z["svd"]) and int(z["svd_rank"]) == res.svd_rank and int(z["svd_dirs"]) == res.svd_dirs
+    assert int(z["svd_rank_auto"]) == res.svd_rank_auto and np.array_equal(z["svd_s"], res.svd_s)
+    assert np.array_equal(z["svd_noise"], res.svd_noise) and np.array_equal(z["disp_elastic_mm"], res.disp_el)
+    off = run_transient(test, n_events=2, svd=False)
+    export_transient(off, tmp_path / "off")
+    z = np.load(tmp_path / "off" / "transient_results.npz")
+    assert not bool(z["svd"]) and np.array_equal(z["disp_elastic_mm"], off.disp_el)
+    # the time-history CSV keeps the samples of both event sets, as the viewer does
+    hist = np.loadtxt(tmp_path / "off" / "transient_time_histories.csv", delimiter=",", skiprows=1)
+    for e in off.events_svd + off.events_raw:
+        assert np.min(np.abs(hist[:, 0] - e.t)) < 1e-8
+
+
+def test_cli_svd_options(shock, tmp_path, capsys):
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "a"), "--hp", "2"])
+    out = capsys.readouterr().out
+    assert re.search(r"^SVD noise removal: rank \d+ of 21 \(auto\)$", out, re.M)
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "b"), "--hp", "2", "--no-svd"])
+    out = capsys.readouterr().out
+    assert re.search(r"^SVD noise removal: off \(rank \d+ of 21 in the viewer's switch\)$", out, re.M)
+    assert not bool(np.load(tmp_path / "b" / "transient_results.npz")["svd"])
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "c"), "--svd-rank", "5"])
+    assert re.search(r"^SVD noise removal: rank 5 of 21 \(set by --svd-rank; auto \d+\)$", capsys.readouterr().out, re.M)
+    with pytest.raises(SystemExit, match=r"ods: error: svd_rank must be an integer from 1 to 21"):
+        main(["transient", str(shock[0]), "--out", str(tmp_path / "d"), "--svd-rank", "40"])
+    with pytest.raises(SystemExit, match=r"ods: error: svd_rank must be a positive"):
+        main(["transient", str(shock[0]), "--out", str(tmp_path / "e"), "--svd-rank", "0"])
 
 
 # ---------- command line ----------

@@ -33,7 +33,8 @@ def main() -> None:
     write_test(OUT, model, sim, fmt="mat")
     (OUT / "truth.npz").unlink()  # parity only needs the data
 
-    res = run_transient(load_test(OUT), t0=O["t0"], t1=O["t1"], hp=O["hp"], n_events=O["n_events"], min_spacing=O["min_spacing"])
+    res = run_transient(load_test(OUT), t0=O["t0"], t1=O["t1"], hp=O["hp"], n_events=O["n_events"], min_spacing=O["min_spacing"],
+                        svd=O["svd"], svd_rank=O["svd_rank"])
     expected = {
         "tr_t": res.t,
         "tr_disp": res.disp,
@@ -42,6 +43,12 @@ def main() -> None:
         "tr_table_disp": res.table_disp,
         "tr_event_index": np.array([e.index + 1 for e in res.events], dtype=float),  # 1-based
         "tr_event_t": np.array([e.t for e in res.events]),
+        "tr_disp_raw": res.disp_raw if res.svd else res.disp,
+        "tr_event_index_raw": np.array([e.index + 1 for e in res.events_raw], dtype=float),
+        "tr_svd_rank": float(res.svd_rank),
+        "tr_svd_dirs": float(res.svd_dirs),
+        "tr_svd_s": res.svd_s,
+        "tr_svd_noise": res.svd_noise,
     }
     scipy.io.savemat(OUT / "expected.mat", expected, do_compression=True)
     print(f"wrote {OUT} ({len(res.events)} events: {', '.join(f'{e.t:.4f}' for e in res.events)} s)")

@@ -133,7 +133,8 @@ def _cmd_transient(a: argparse.Namespace) -> None:
     test = load_test(a.test_dir)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        res = run_transient(test, t0=a.t0, t1=a.t1, hp=a.hp, lp=a.lp, baseline=a.baseline, n_events=a.n_events, min_spacing=a.min_spacing)
+        res = run_transient(test, t0=a.t0, t1=a.t1, hp=a.hp, lp=a.lp, baseline=a.baseline, n_events=a.n_events, min_spacing=a.min_spacing,
+                            svd=not a.no_svd, svd_rank=a.svd_rank)
     for w in caught:
         print(f"ods: warning: {w.message}", file=sys.stderr)
     out = Path(a.out)
@@ -144,6 +145,14 @@ def _cmd_transient(a: argparse.Namespace) -> None:
     lp = "none" if res.lp is None else f"{res.lp:g} Hz"
     print(f"{len(test.channel_names)} channels, fs {test.fs:g} Hz, window {res.window[0]:g}-{res.window[1]:g} s "
           f"({res.t.size} samples), high-pass {res.hp:g} Hz, low-pass {lp}, baseline {res.baseline:g} s, {time.perf_counter() - t0:.1f} s")
+    if res.svd_rank_auto == 0 and res.svd_dirs > 0 and a.svd_rank is None:
+        state = "none" if res.svd else "off"
+        print(f"SVD noise removal: {state} (no direction stands above the noise; the data are unchanged either way)")
+    elif res.svd:
+        how = "auto" if a.svd_rank is None else f"set by --svd-rank; auto {res.svd_rank_auto}"
+        print(f"SVD noise removal: rank {res.svd_rank} of {res.svd_dirs} ({how})")
+    else:
+        print(f"SVD noise removal: off (rank {res.svd_rank} of {res.svd_dirs} in the viewer's switch)")
     print(f"{len(res.events)} events ({res.event_view} displacement): "
           + ", ".join(f"{e.t:.4f} s ({e.norm_mm:.3g} mm)" for e in res.events))
     for f in files + [viewer]:
@@ -191,6 +200,10 @@ def main(argv: list[str] | None = None) -> None:
     tr.add_argument("--baseline", type=float, default=None, help="offset-removal span at the window start, s (default 5%% of the window; 0: none)")
     tr.add_argument("--n-events", type=int, default=5, help="instants of largest deflection to report")
     tr.add_argument("--min-spacing", type=float, default=0.01, help="minimum time between events, s")
+    tr.add_argument("--no-svd", action="store_true",
+                    help="keep the spatially incoherent noise (default: remove it with a truncated SVD; the viewer can switch either way)")
+    tr.add_argument("--svd-rank", type=int, default=None,
+                    help="directions the SVD keeps (default: automatic, Gavish-Donoho threshold)")
     tr.add_argument("--max-points", type=int, default=4000, help="time samples kept in the viewer and time-history CSV")
     tr.add_argument("--title", default=None)
     tr.set_defaults(func=_cmd_transient)

@@ -33,6 +33,10 @@ function written = exportTransient(res, outDir, maxPoints)
     if isempty(res.lp), r.lp = NaN; else, r.lp = res.lp; end
     r.baseline = res.baseline; r.t0 = res.window(1); r.t1 = res.window(2);
     r.min_spacing = res.minSpacing; r.fs = t.fs; r.units = t.units;
+    if isfield(res, 'svdNoise')   % absent only in a hand-built res
+        r.svd = res.svd; r.svd_rank = res.svdRank; r.svd_rank_auto = res.svdRankAuto;
+        r.svd_dirs = res.svdDirs; r.svd_s = res.svdS; r.svd_noise = res.svdNoise;
+    end
     r.channels = names; r.channel_nodes = t.channelNodes; r.channel_dirs = t.channelDirs;
     p = fullfile(outDir, 'transient_results.mat');
     save(p, '-struct', 'r', '-v7');   % Octave's default is text, which MATLAB and scipy cannot read
@@ -62,7 +66,7 @@ function written = exportTransient(res, outDir, maxPoints)
     fclose(fid);
     written{end + 1} = p;
 
-    idx = ods.transientDisplayIndices(numel(res.t), res.events, maxPoints);
+    idx = ods.transientDisplayIndices(numel(res.t), allEvents(res), maxPoints);   % as the viewer
     if hasControl, uev = res.dispEl; else, uev = res.disp; end
     head = [{'t_s'}, cellfun(@(nm) sprintf('%s_%s_disp_mm', nm, res.eventView), names(resp), 'UniformOutput', false)];
     p = fullfile(outDir, 'transient_time_histories.csv');
@@ -73,6 +77,12 @@ function written = exportTransient(res, outDir, maxPoints)
     fprintf(fid, fmt, M.');
     fclose(fid);
     written{end + 1} = p;
+end
+
+function ev = allEvents(res)
+% The events with and without the SVD cleaning: the samples the viewer and the CSV keep.
+    ev = res.events;
+    if isfield(res, 'eventsRaw'), ev = [ev, res.eventsRaw, res.eventsSvd]; end
 end
 
 function s = csvCell(s)

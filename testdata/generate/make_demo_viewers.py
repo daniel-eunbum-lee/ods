@@ -5,7 +5,8 @@
                              length and settings as ``python/tests/test_benchmark_cantilever.py``
 * ods_transient_viewer.html  the box under the ``ods synth --shock`` defaults (11 ms, 20 g half-sine in Z),
                              processed by ``ods transient --t0 0.05 --t1 0.6 --hp 10 --max-points 1500``
-                             (every 2nd sample shown, to keep the page small)
+                             (every 2nd sample shown, to keep the page small; SVD noise removal on, its
+                             default, with the viewer's switch to turn it off)
 
 Regenerate them whenever a viewer template or the processing changes, so the demos never lag behind the tool.
 """
