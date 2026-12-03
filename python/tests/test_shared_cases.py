@@ -62,6 +62,12 @@ def _transient_actuals(res) -> dict[str, np.ndarray]:
         "tr_table_disp": res.table_disp,
         "tr_event_index": np.array([e.index + 1 for e in res.events], dtype=float),
         "tr_event_t": np.array([e.t for e in res.events]),
+        "tr_disp_raw": res.disp_raw if res.svd else res.disp,
+        "tr_event_index_raw": np.array([e.index + 1 for e in res.events_raw], dtype=float),
+        "tr_svd_rank": float(res.svd_rank),
+        "tr_svd_dirs": float(res.svd_dirs),
+        "tr_svd_s": res.svd_s,
+        "tr_svd_noise": res.svd_noise,
     }
 
 
@@ -70,7 +76,8 @@ def _run_case(spec: dict) -> dict[str, np.ndarray]:
     opts = spec["options"]
     test = load_test(TESTDATA / spec["input"])
     if spec.get("pipeline", "spectral") == "transient":
-        res = run_transient(test, t0=opts["t0"], t1=opts["t1"], hp=opts["hp"], n_events=opts["n_events"], min_spacing=opts["min_spacing"])
+        res = run_transient(test, t0=opts["t0"], t1=opts["t1"], hp=opts["hp"], n_events=opts["n_events"], min_spacing=opts["min_spacing"],
+                            svd=opts.get("svd", True), svd_rank=opts.get("svd_rank"))
         return _transient_actuals(res)
     return _actuals(run(test, df=float(opts["df"]), band=tuple(opts["band"])))
 

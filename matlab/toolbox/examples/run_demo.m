@@ -28,6 +28,8 @@ ods.animateShape(res, res.peaks(iPanel).f, 'el');
 % Time-domain ODS of a shock: the short synthetic half-sine shared with the Python tests.
 shockDir = fullfile(matlabDir, '..', 'testdata', 'data', 'parity-shock');
 if exist(shockDir, 'dir')
+    % SVD noise removal is on by default; add 'svd', false (or 'svdRank', n) to change it. The
+    % viewer's SVD on / off buttons switch either way.
     shock = ods.processTransient(shockDir, fullfile(outDir, 'shock'), struct('hp', 10, 'title', 'Synthetic box, 20 g half-sine'));
     ods.animateTransient(shock, 'el', 'disp');
 end

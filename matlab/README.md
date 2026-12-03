@@ -55,7 +55,7 @@ res = ods.processTransient('my_shock_z', 'results/my_shock_z', struct('hp', 10, 
 ods.animateTransient(res, 'el', 'disp')   % 'abs' | 'rel' | 'el';  'disp' | 'acc'
 ```
 
-Options for `ods.processTransient` / `ods.runTransient` (all optional): `t0`, `t1` (s), `hp` (5 Hz), `lp` (none), `baseline` (5 % of the window), `nEvents` (5), `minSpacing` (0.01 s), plus `maxPoints` (4000) and `title` for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
+Options for `ods.processTransient` / `ods.runTransient` (all optional): `t0`, `t1` (s), `hp` (5 Hz), `lp` (none), `baseline` (5 % of the window), `nEvents` (5), `minSpacing` (0.01 s), `svd` (true: SVD noise removal), `svdRank` ([]: automatic), plus `maxPoints` (4000) and `title` for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
 
 ## Outputs
 
@@ -76,7 +76,7 @@ These are the same as the Python version, except that `ods_results.mat` replaces
 | `ods.exportResults`, `ods.buildViewer`, `ods.animateShape` | MAT/CSV export, HTML viewer, MATLAB figure animation |
 | `ods.synthBoxModel`, `ods.synthSimulate`, `ods.synthWriteTest`, `ods.compareTruth` | Synthetic test with known modes |
 | `ods.processTransient`, `ods.runTransient` | Time-domain ODS for shock and other transients (the twin of `ods transient`; see below) |
-| `ods.transientFilter`, `ods.integrateAccel`, `ods.findEvents` | Zero-phase filter, FFT integration to displacement, largest-deflection instants |
+| `ods.transientFilter`, `ods.integrateAccel`, `ods.findEvents`, `ods.svdProjector` | Zero-phase filter, FFT integration to displacement, largest-deflection instants, SVD noise subspace |
 | `ods.exportTransient`, `ods.buildTransientViewer`, `ods.animateTransient`, `ods.transientDisplayIndices` | MAT/CSV export, HTML viewer with a time slider, MATLAB figure animation |
 
 Every function has `help` text, e.g. `help ods.computeSpectra`. The method is described in [docs/method.md](../docs/method.md).

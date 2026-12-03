@@ -42,9 +42,10 @@ source = ["ods"]
 branch = true
 
 [tool.coverage.report]
-# Floor set below the measured baseline (82 % with branches, 2026-11-24) so it catches a real
-# drop without failing on platform noise. Raise it as coverage improves; never lower it silently.
-fail_under = 78
+# Floor set below the measured baseline (96.5 % with branches, 2026-12-03; was 82 % on 2026-11-24)
+# so it catches a real drop without failing on platform noise. Raise it as coverage improves;
+# never lower it silently.
+fail_under = 90
 show_missing = true
 
 [tool.ruff]

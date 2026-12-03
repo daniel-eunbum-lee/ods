@@ -27,7 +27,7 @@ from ods.io import load_test
 from ods.pipeline import run
 from ods.synth import build_box_model, simulate, simulate_shock, write_test
 from ods.transient import run_transient
-from ods.viewer import build_transient_viewer, build_viewer
+from ods.viewer import build_transient_viewer, build_viewer, embed_json
 
 HARNESS = Path(__file__).with_name("js") / "harness.js"
 PKG = Path(ods.io.__file__).parent
@@ -299,3 +299,68 @@ def test_the_export_code_is_the_same_in_both_viewers():
     blocks = [EXPORT_BLOCK.findall(p.read_text(encoding="utf-8")) for p in TEMPLATES]
     assert [len(b) for b in blocks] == [1, 1]
     assert blocks[0] == blocks[1]
+
+
+# ---------- transient viewer: SVD noise removal switch ----------
+
+
+def _page_data(page: Path) -> dict:
+    return json.loads(DATA.search(page.read_text(encoding="utf-8")).group(1))
+
+
+def _expected_views(data: dict, mode: str, svd: bool) -> np.ndarray:
+    """What the page should show over the response channels: raw -> rel -> el, then minus view N."""
+    resp = data["resp"]
+    x = np.array(data["disp"])[resp]
+    if mode != "abs":
+        dots = np.array([np.dot(data["ch"][c]["dir"], data["meta"]["excitation"]) for c in resp])
+        x = x - np.outer(dots, data["tableDisp"])
+    if mode == "el":
+        x = np.array(data["rigidR"]) @ x
+    if svd:
+        x = x - np.array(data["svdN"]) @ x
+    return x
+
+
+@pytest.mark.parametrize("mode", ["abs", "rel", "el"])
+def test_transient_viewer_svd_switch_cleans_every_view(node, transient_page, mode):
+    data = _page_data(transient_page)
+    actions = [{"op": "view", "mode": mode, "qty": "disp"}] + [
+        {"op": "view", "svd": on, "mode": mode, "qty": "disp"} for on in (False, True)
+    ]
+    opened, off, on = _harness(node, transient_page, actions)
+    assert opened["svd"] is True  # built with svd on
+    resp = data["resp"]
+    for res, svd in ((off, False), (on, True)):
+        got = np.array(res["arrays"])[resp]
+        want = _expected_views(data, mode, svd)
+        assert np.allclose(got, want, rtol=0, atol=1e-9 * np.abs(want).max())
+    assert on["events"] == [e["i"] for e in data["events"]] and off["events"] == [e["i"] for e in data["eventsRaw"]]
+    assert not np.allclose(np.array(on["arrays"])[resp], np.array(off["arrays"])[resp])  # the switch changes the view
+    if mode != "el":  # the control channel is never cleaned
+        c = data["meta"]["control"]
+        assert on["arrays"][c] == off["arrays"][c]
+
+
+def test_transient_viewer_opens_in_the_state_it_was_built_with(node, tmp_path):
+    model = build_box_model()
+    write_test(tmp_path / "shock", model, simulate_shock(model))
+    test = load_test(tmp_path / "shock")
+    page = tmp_path / "off.html"
+    build_transient_viewer(run_transient(test, hp=10.0, svd=False), page)
+    opened, on = _harness(node, page, [{"op": "view", "mode": "el", "qty": "acc"}, {"op": "view", "svd": True, "mode": "el", "qty": "acc"}])
+    data = _page_data(page)
+    assert opened["svd"] is False and opened["events"] == [e["i"] for e in data["eventsRaw"]]
+    assert on["svd"] is True and on["events"] == [e["i"] for e in data["events"]]
+
+
+def test_transient_viewer_without_svd_data_keeps_the_switch_off(node, tmp_path, transient_page):
+    """A page with no noise matrix (e.g. hand-built data) cannot switch the cleaning on."""
+    html = transient_page.read_text(encoding="utf-8")
+    data = _page_data(transient_page)
+    data["svdN"] = []
+    page = tmp_path / "nosvd.html"
+    page.write_text(html.replace(DATA.search(html).group(1), embed_json(data)), encoding="utf-8")
+    opened, tried = _harness(node, page, [{"op": "view", "mode": "el", "qty": "disp"}, {"op": "view", "svd": True, "mode": "el", "qty": "disp"}])
+    assert opened["svd"] is False and tried["svd"] is False
+

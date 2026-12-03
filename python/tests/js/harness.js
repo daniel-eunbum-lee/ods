@@ -6,6 +6,8 @@
 // Actions: {"op": "encode", "frames": [base64 RGBA, ...], "w", "h", "delay"} -> base64 GIF
 //          {"op": "stem", "parts": [...]}                                  -> file-name stem
 //          {"op": "click", "id": "...", "set": {"id": value, ...}}          -> files downloaded
+//          {"op": "view", "svd": bool?, "mode", "qty"}  (transient page)   -> {svd, events, arrays}
+//                                     (svd left out: the state the page opened in)
 // Canvases draw nothing but record which canvases are drawn onto them; a saved PNG is JSON
 // {w, h, layers: [ids drawn, in order]}. getImageData returns pixels that change with every call, so a GIF of
 // n frames has n different frames. Downloads (<a download> clicks) are captured, not written.
@@ -82,7 +84,7 @@ global.requestAnimationFrame = (f) => { if (f.name !== "tick") setTimeout(f, 0);
 URL.createObjectURL = (b) => { const u = `blob:${nextUrl++}`; blobs.set(u, b); return u; };
 URL.revokeObjectURL = () => {};
 
-const api = new Function(script + "\n;return { encodeGif, fileStem, S, D };")();
+const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(typeof setSvd === \"function\" ? { setSvd, viewArrays } : {}) };")();
 
 (async () => {
   const out = [];
@@ -106,6 +108,10 @@ const api = new Function(script + "\n;return { encodeGif, fileStem, S, D };")();
         files.push({ name: d.name, type: d.blob.type, size: buf.length, b64: buf.toString("base64") });
       }
       out.push({ files, ms: Date.now() - t0, label: getEl(a.id).textContent, disabled: getEl(a.id).disabled });
+    } else if (a.op === "view") {
+      if (a.svd !== undefined) api.setSvd(a.svd);
+      const v = api.viewArrays(a.mode, a.qty);
+      out.push({ svd: api.S.svd, events: api.D.events.map(e => e.i), arrays: v.map(x => Array.from(x)) });
     } else {
       throw new Error("unknown op " + a.op);
     }

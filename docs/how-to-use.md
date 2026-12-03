@@ -203,16 +203,22 @@ uv run ods synth --shock --out data/shock                 # synthetic 11 ms, 20 
 uv run ods transient data/shock --out outputs/shock --hp 10
 ```
 
-It prints the largest-deflection instants ("events") and writes:
+It prints the SVD rank it kept (see below), the largest-deflection instants ("events") and writes:
 
 | File | Contents |
 |---|---|
-| `ods_transient_viewer.html` | Time slider, Play, Absolute / Relative / Elastic and Displacement / Acceleration, the channel time histories with the events marked |
+| `ods_transient_viewer.html` | Time slider, Play, Absolute / Relative / Elastic, Displacement / Acceleration and **SVD on / SVD off**, the channel time histories with the events marked |
 | `transient_events.csv` | One row per (event, response channel): time, acceleration and displacement in every view |
 | `transient_time_histories.csv` | Event-view displacement (elastic, or absolute for field data) vs. time, decimated like the viewer |
-| `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_R`, `event_*`, and the settings used (`hp`, `lp`, `baseline`, `t0`, `t1`) |
+| `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_R`, `event_*`, the SVD noise removal (`svd`, `svd_rank`, `svd_rank_auto`, `svd_dirs`, `svd_s`, `svd_noise`), and the settings used (`hp`, `lp`, `baseline`, `t0`, `t1`) |
 
 The [transient demo](demo/ods_transient_viewer.html) is this example, built with `--t0 0.05 --t1 0.6 --hp 10 --max-points 1500`. The viewer has a **PNG** button on the 3D view and on the time-history plot, and **Save page PNG**. **GIF** records the shape from the time in **from** to the time in **to** (the whole window by default), one displayed sample per frame at 25 frames per second, so a GIF is slow motion, and the caption gives t. Deflections keep the window's fixed scale. A range of more than 240 displayed samples is recorded at 1 in n samples, and the caption says so.
+
+**Noise removal (SVD), on by default.** Sensor noise is uncorrelated between channels, while the structure moves in only a few spatial patterns. `ods transient` keeps the dominant patterns of the elastic acceleration (a truncated SVD, rank chosen automatically) and removes the rest from every view. The table and rigid-body motion are left alone. With a low `--hp` this is what keeps the elastic shapes clean:
+
+![SVD noise removal on the synthetic box](images/transient-svd.svg)
+
+The viewer's **SVD on / SVD off** buttons switch between the cleaned and the unprocessed data, and the event list switches with them. The page opens in the state the command used. The CSVs and the NPZ hold that state, and `transient_results.npz` also keeps the noise matrix `svd_noise`. From `--no-svd` output the cleaned data can be rebuilt as view[:, resp] − view[:, resp] · svd_noise. The reverse is not possible: the cleaning discards directions, so keep a `--no-svd` run if you need both.
 
 | Option | Default | Use it when |
 |---|---|---|
@@ -221,6 +227,8 @@ The [transient demo](demo/ods_transient_viewer.html) is this example, built with
 | `--lp` | none | High-frequency noise or aliasing clutters the acceleration view |
 | `--baseline` | 5 % of the window | The pre-event part is shorter or longer; 0 turns offset removal off |
 | `--n-events`, `--min-spacing` | 5, 10 ms | More or fewer instants, or instants closer together |
+| `--no-svd` | SVD on | Turns the noise removal off in the outputs (the viewer can still switch it on). Use it to check what the SVD removed, or when an elastic mode has almost no acceleration (see method §8) |
+| `--svd-rank` | automatic | Keeps this many spatial directions instead of the automatic choice. Use it when the automatic rank warns (fewer than 10 independent directions) or drops a mode you can see in the SVD-off view |
 | `--max-points` | 4000 | Samples kept in the viewer and the time-history CSV (every k-th, plus the events) |
 
 Sanity checks:
@@ -229,6 +237,7 @@ Sanity checks:
 2. The quiet time before the event should show near-zero motion. A slow drift there means `--hp` is too low, or the baseline span includes the event.
 3. The table displacement from a shock with a net velocity change grows without bound. The high-pass bends it back to zero, so judge the Absolute displacement view with that in mind. Relative and Elastic views are not affected.
 4. An event at the very start or end of the window sits in the taper. Widen the window.
+5. Switch **SVD off** in the viewer at an event: the shape should be the same pattern, only noisier. If a motion you expect is in the SVD-off view only, the SVD rank is too low; set `--svd-rank` higher.
 
 ## 8. Troubleshooting
 
@@ -247,3 +256,5 @@ Sanity checks:
 | Relative view shows the whole unit moving uniformly at high frequency | This is expected for isolated units: it's the table moving underneath. Switch to Elastic |
 | `ods transient`: the displacement drifts or swings slowly before the event | `--hp` is too low for the noise or offset in the data: raise it, or check the baseline span |
 | `ods transient`: shapes are fine but amplitudes look low | `--hp` removes part of slow (isolator) motion: lower it if the data are clean (see method §8) |
+| `ods transient`: `Only N independent channel directions` warning | Too few response channels for the automatic SVD rank: set `--svd-rank`, or use `--no-svd` |
+| `ods transient`: `No channel direction stands above the noise level` warning | The window holds no event the sensors resolve above their noise (wrong window, or a very weak event). The SVD then leaves the data unchanged; check `--t0/--t1`, or set `--svd-rank` |

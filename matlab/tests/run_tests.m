@@ -15,7 +15,7 @@ function varargout = run_tests(mode)
         @testFindPeaksPlateau, @testFindPeaksBandEdge, @testSplitCsvLine, @testSkewedControl, ...
         @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
-        @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, ...
+        @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, @testTransientSvd, ...
         @testSharedCases, @testEndToEndSynthetic};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
     if nargin > 0
@@ -681,9 +681,10 @@ function testTransientViews()
 end
 
 function testTransientField()
-    % Without a control: absolute view only, and the absolute motion does not depend on the roles.
+    % Without a control: absolute view only, and (before the SVD cleaning, whose subspace then
+    % comes from the absolute acceleration) the absolute motion does not depend on the roles.
     test = shockTest();
-    shaker = ods.runTransient(test);
+    shaker = ods.runTransient(test, struct('svd', false));
     keep = setdiff(1:numel(test.channelNames), test.control);
     f = test;
     f.data = test.data(:, keep);
@@ -697,7 +698,11 @@ function testTransientField()
     f.excitation = zeros(1, 0);
     r = ods.runTransient(f);
     check(isempty(r.dispEl) && isempty(r.rigidR) && strcmp(r.eventView, 'absolute'), 'absolute view only');
-    checkClose(r.disp, shaker.disp(:, keep), 0, 1e-12, 'absolute displacement is role-independent');
+    checkClose(r.dispRaw, shaker.disp(:, keep), 0, 1e-12, 'absolute displacement is role-independent');
+    N = r.svdNoise;
+    checkClose(r.disp, r.dispRaw - r.dispRaw * N, 0, 1e-12, 'field data cleaned with I - P');
+    [P, ~, ~, ~, ~] = ods.svdProjector(r.accRaw);
+    checkClose(eye(size(N)) - N, P, 0, 1e-12, 'field subspace from the absolute acceleration');
     d = tempname();
     cleaner = onCleanup(@() rmdir(d, 's'));
     ods.exportTransient(r, d);
@@ -737,6 +742,102 @@ function testTransientSafeOutput()
     check(numel(strfind(html, '</script>')) == 2, 'nothing injected after the data block');
 end
 
+function testTransientSvd()
+    % SVD noise removal: the projector, the consistency of the cleaning across views, the switch
+    % off, the rank option and its errors, the few-directions warning, and the saved fields.
+    rng(0);
+    [Q, ~] = qr(randn(30, 4), 0);
+    x = (randn(2000, 4) .* [10 6 3 1.5]) * Q.' + 0.01 * randn(2000, 30);
+    [P, s, dirs, rank, rankAuto] = ods.svdProjector(x);
+    check(dirs == 30 && rank == 4 && rankAuto == 4, 'auto rank finds the four signal directions');
+    checkClose(P, P.', 0, 1e-12, 'P symmetric');
+    checkClose(P * P, P, 0, 1e-12, 'P idempotent');
+    checkClose(P * Q, Q, 0, 1e-3, 'signal directions kept');
+    checkClose(s, svd(x), 1e-8, 0, 'singular values match svd()');
+    checkClose(ods.svdProjector(-x), P, 0, 1e-12, 'sign-independent');
+    [P2, ~, ~, r2] = ods.svdProjector(x, 2);
+    check(r2 == 2 && abs(trace(P2) - 2) < 1e-12, 'rank override');
+    [Pc, sc] = ods.svdProjector([ones(2000, 1), x], [], 2:31);
+    checkClose(Pc, P, 0, 1e-12, 'columns: Gram of the whole array, then the columns');
+    checkClose(sc, s, 0, 1e-10 * s(1), 'columns: same singular values');   % Gram: error ~eps*s1^2/s_i, so compare against s_1
+    for bad = {0, 31, 2.5, true}
+        try
+            ods.svdProjector(x, bad{1});
+            check(false, 'rank should be rejected');
+        catch err
+            check(~isempty(strfind(err.message, 'svdRank must be an integer from 1 to 30')), 'bad rank message: %s', err.message); %#ok<STREMP>
+        end
+    end
+
+    test = shockTest();
+    on = ods.runTransient(test);
+    off = ods.runTransient(test, struct('svd', false));
+    resp = test.responses;
+    N = on.svdNoise;
+    R = on.rigidR;
+    check(on.svd && ~off.svd && isempty(off.accRaw), 'svd flag and raw copies');
+    checkClose(on.accRaw, off.acc, 0, 0, 'raw copy is the uncleaned data');
+    checkClose(N, off.svdNoise, 0, 0, 'noise matrix computed with the switch off too');
+    checkClose(R * N, N, 0, 1e-10, 'noise lies in the elastic subspace');
+    rigid = test.channelDirs(resp, :) * test.excitation(:);
+    check(max(abs(N * rigid)) < 1e-10 * norm(rigid), 'the table translation is not noise');
+    f = {'acc', 'disp', 'accRel', 'dispRel', 'accEl', 'dispEl'};
+    for k = 1:numel(f)
+        a = off.(f{k});
+        checkClose(on.(f{k})(:, resp), a(:, resp) - a(:, resp) * N, 0, 1e-12 * max(abs(a(:))), ['cleaned ' f{k}]);
+        checkClose(on.(f{k})(:, test.controls), a(:, test.controls), 0, 0, ['control untouched in ' f{k}]);
+    end
+    check(isequal([on.events.index], [on.eventsSvd.index]) && isequal([off.events.index], [off.eventsRaw.index]) ...
+        && isequal([on.eventsRaw.index], [off.eventsRaw.index]), 'event sets');
+    r6 = ods.runTransient(test, struct('svdRank', 6));
+    check(r6.svdRank == 6 && abs(trace(R - r6.svdNoise) - 6) < 1e-9, 'svdRank option');
+    bad = {struct('svd', 'yes'), 'svd must'; struct('svdRank', 0), 'svdRank must be a positive'; ...
+        struct('svdRank', 2.5), 'svdRank must be a positive'; struct('svdRank', 40), 'svdRank must be an integer from 1 to'};
+    for i = 1:size(bad, 1)
+        try
+            ods.runTransient(test, bad{i, 1});
+            check(false, 'option %d should be rejected', i);
+        catch err
+            check(~isempty(strfind(err.message, bad{i, 2})), 'message "%s" lacks "%s"', err.message, bad{i, 2}); %#ok<STREMP>
+        end
+    end
+
+    keep = [test.control, resp(1:12)];   % the control and 12 responses: 12 - 6 = 6 directions
+    few = test;
+    few.data = test.data(:, keep);
+    few.channelNames = test.channelNames(keep);
+    few.channelNodes = test.channelNodes(keep);
+    few.channelDirs = test.channelDirs(keep, :);
+    few.control = 1; few.controls = 1; few.reference = 1; few.responses = 2:13;
+    lastwarn('');
+    rf = ods.runTransient(few);
+    [~, id] = lastwarn();
+    check(strcmp(id, 'ods:runTransient:fewDirections') && rf.svdDirs < 10, 'few directions warn');
+    lastwarn('');
+    ods.runTransient(few, struct('svdRank', 2));
+    [~, id] = lastwarn();
+    check(isempty(id), 'no warning with svdRank set');
+
+    noisy = test;   % responses that are pure noise: no direction stands above it
+    noisy.data(:, resp) = 0.01 * randn(size(test.data, 1), numel(resp));
+    lastwarn('');
+    rn = ods.runTransient(noisy);
+    [~, id] = lastwarn();
+    check(strcmp(id, 'ods:runTransient:noStructure') && rn.svdRankAuto == 0 && rn.svdRank == rn.svdDirs, 'rank 0 warns and keeps all');
+    rnOff = ods.runTransient(noisy, struct('svd', false));
+    check(max(abs(rn.svdNoise(:))) < 1e-12 && isequal(rn.dispEl, rnOff.dispEl), 'rank 0 leaves the data unchanged');
+
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    ods.exportTransient(on, d);
+    m = load(fullfile(d, 'transient_results.mat'));
+    check(m.svd && m.svd_rank == on.svdRank && m.svd_dirs == on.svdDirs, 'svd fields saved');
+    checkClose(m.svd_noise, N, 0, 0, 'noise matrix saved');
+    html = ods.readText(ods.buildTransientViewer(off, fullfile(d, 'v.html')));
+    check(~isempty(strfind(html, '"svd":false')) && ~isempty(strfind(html, '"svdN":[[')) ...
+        && ~isempty(strfind(html, '"eventsRaw":[')), 'viewer gets the switch data, opening off'); %#ok<STREMP>
+end
+
 function testSharedCases()
     % Runs every language-neutral case in testdata/cases (the Python runner reads the same files).
     % Comparison rule, per element: |actual - expected| <= atol + atol_fullscale*max|expected| + rtol*|expected|.
@@ -752,8 +853,11 @@ function testSharedCases()
         test = ods.loadTest(fullfile(root, spec.input));
         if isfield(spec, 'pipeline') && strcmp(spec.pipeline, 'transient')
             o = spec.options;
+            svdOn = true; svdRank = [];
+            if isfield(o, 'svd'), svdOn = o.svd; end
+            if isfield(o, 'svd_rank'), svdRank = o.svd_rank; end   % JSON null decodes to []
             res = ods.runTransient(test, struct('t0', o.t0, 't1', o.t1, 'hp', o.hp, 'nEvents', o.n_events, ...
-                'minSpacing', o.min_spacing));
+                'minSpacing', o.min_spacing, 'svd', svdOn, 'svdRank', svdRank));
             actual = transientActuals(res);
         else
             res = ods.runPipeline(test, struct('df', spec.options.df, 'band', spec.options.band(:)'));
@@ -800,6 +904,12 @@ function a = transientActuals(res)
     a.tr_table_disp = res.tableDisp;
     a.tr_event_index = [res.events.index];
     a.tr_event_t = [res.events.t];
+    if res.svd, a.tr_disp_raw = res.dispRaw; else, a.tr_disp_raw = res.disp; end
+    a.tr_event_index_raw = [res.eventsRaw.index];
+    a.tr_svd_rank = res.svdRank;
+    a.tr_svd_dirs = res.svdDirs;
+    a.tr_svd_s = res.svdS;
+    a.tr_svd_noise = res.svdNoise;
 end
 
 function testEndToEndSynthetic()

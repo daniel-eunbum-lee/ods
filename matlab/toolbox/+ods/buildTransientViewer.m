@@ -5,11 +5,16 @@ function outPath = buildTransientViewer(res, outPath, title, maxPoints)
 %   identical by a Python test). Only the absolute acceleration and displacement and the table
 %   motion are embedded; the page derives the relative and elastic views. They keep 7 significant
 %   figures: the elastic part can be ~1e-3 of the absolute motion it is the difference of.
+%   The arrays are embedded without the SVD cleaning, with its noise matrix and both event lists,
+%   so the page can switch the cleaning on and off; it opens in the state res.svd names.
     if nargin < 3 || isempty(title), title = 'Shock test'; end
     if nargin < 4 || isempty(maxPoints), maxPoints = 4000; end
     t = res.test;
     n = numel(res.t);
-    idx = ods.transientDisplayIndices(n, res.events, maxPoints);
+    hasSvd = isfield(res, 'svdNoise');   % absent only in a hand-built res
+    allEv = res.events;
+    if hasSvd, allEv = [allEv, res.eventsRaw, res.eventsSvd]; end
+    idx = ods.transientDisplayIndices(n, allEv, maxPoints);
     step = max(1, ceil(n / maxPoints));
     hasControl = ~isempty(t.control);
     nch = numel(t.channelNames);
@@ -20,10 +25,12 @@ function outPath = buildTransientViewer(res, outPath, title, maxPoints)
     end
     if isempty(res.lp), lp = 'null'; else, lp = num(res.lp); end
     meta = sprintf(['{"title":%s,"fs":%s,"units":%s,"excitation":%s,"control":%d,"controls":%s,' ...
-        '"hp":%s,"lp":%s,"baseline":%s,"window":%s,"min_spacing":%s,"event_view":%s,"n_samples":%d,"step":%d}'], ...
+        '"hp":%s,"lp":%s,"baseline":%s,"window":%s,"min_spacing":%s,"event_view":%s,"n_samples":%d,"step":%d,' ...
+        '"svd":%s,"svd_rank":%d,"svd_dirs":%d}'], ...
         jstr(title), num(t.fs), jstr(t.units), arr(excitation, '%.6g'), ctrl0, ...
         arr(reshape(t.controls, 1, []) - 1, '%d'), num(res.hp), lp, num(round(res.baseline * 1e6) / 1e6), ...
-        arr(round(res.window * 1e6) / 1e6, '%.10g'), num(res.minSpacing), jstr(res.eventView), n, step);
+        arr(round(res.window * 1e6) / 1e6, '%.10g'), num(res.minSpacing), jstr(res.eventView), n, step, ...
+        jbool(hasSvd && res.svd), svdField(res, 'svdRank'), svdField(res, 'svdDirs'));
 
     chParts = cell(1, nch);
     for c = 1:nch
@@ -45,20 +52,23 @@ function outPath = buildTransientViewer(res, outPath, title, maxPoints)
         projParts{j} = sprintf('"%d":{"idx":%s,"P":%s}', proj(j).nodeId, ...
             arr(proj(j).idx - 1, '%d'), mat(round(proj(j).P * 1e8) / 1e8, '%.8g'));
     end
-    evParts = cell(1, numel(res.events));
-    for k = 1:numel(res.events)
-        e = res.events(k);
-        evParts{k} = sprintf('{"i":%d,"t":%s,"norm":%s,"ch":%d}', find(idx == e.index) - 1, ...
-            num(e.t), num(e.normMm), e.channel - 1);
+    if hasSvd
+        evSvd = res.eventsSvd; evRaw = res.eventsRaw; svdN = mat(round(res.svdNoise * 1e10) / 1e10, '%.10g');
+        accRaw = res.acc; dispRaw = res.disp;
+        if res.svd, accRaw = res.accRaw; dispRaw = res.dispRaw; end   % the cleaning is a projection: not invertible
+    else
+        evSvd = res.events; evRaw = res.events; svdN = '[]'; accRaw = res.acc; dispRaw = res.disp;
     end
     if isempty(res.rigidR), rigidR = '[]'; else, rigidR = mat(round(res.rigidR * 1e8) / 1e8, '%.8g'); end
 
     json = ['{"meta":' meta, ...
         ',"t":' arr(res.t(idx), '%.9g'), ...
-        ',"acc":' mat(res.acc(idx, :).', '%.7g'), ...
-        ',"disp":' mat(res.disp(idx, :).', '%.7g'), ...
+        ',"acc":' mat(accRaw(idx, :).', '%.7g'), ...
+        ',"disp":' mat(dispRaw(idx, :).', '%.7g'), ...
         ',"rigidR":' rigidR, ...
-        ',"events":[' strjoin(evParts, ',') ']', ...
+        ',"svdN":' svdN, ...
+        ',"events":' eventsJson(evSvd, idx), ...
+        ',"eventsRaw":' eventsJson(evRaw, idx), ...
         ',"ch":[' strjoin(chParts, ',') ']', ...
         ',"nodes":[' strjoin(nodeParts, ',') ']', ...
         ',"lines":[' strjoin(lineParts, ',') ']', ...
@@ -81,6 +91,21 @@ function outPath = buildTransientViewer(res, outPath, title, maxPoints)
     fid = fopen(outPath, 'w', 'n', 'UTF-8');
     fprintf(fid, '%s', html);
     fclose(fid);
+end
+
+function s = eventsJson(events, idx)
+    parts = cell(1, numel(events));
+    for k = 1:numel(events)
+        e = events(k);
+        parts{k} = sprintf('{"i":%d,"t":%s,"norm":%s,"ch":%d}', find(idx == e.index) - 1, ...
+            num(e.t), num(e.normMm), e.channel - 1);
+    end
+    s = ['[' strjoin(parts, ',') ']'];
+end
+
+function v = svdField(res, name)
+    v = 0;
+    if isfield(res, name), v = res.(name); end
 end
 
 % ---- tiny JSON writers, as in ods.buildViewer (numbers must be finite: NaN/Inf are not JSON)

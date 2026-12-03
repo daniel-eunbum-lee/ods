@@ -82,3 +82,16 @@ method:
 ```
 cd python && uv run python ../testdata/generate/make_shock_fixture.py
 ```
+
+It is processed with the SVD noise removal on (the default), and also checks the data before it
+(`tr_disp_raw`, `tr_event_index_raw`) and the SVD itself (`tr_svd_rank`, `tr_svd_dirs`, `tr_svd_s`,
+`tr_svd_noise`). Singular values below about 1e-8 of the largest come from the null directions
+of rigid-body removal and are rounding noise, hence that check's full-scale tolerance.
+
+`generate/make_doc_figures.py` is not a test fixture: it writes the documentation figure
+`docs/images/transient-svd.svg` from the same synthetic box, and `python/tests/test_doc_figures.py`
+checks it is current. Rerun it after any change to the transient processing:
+
+```
+cd python && uv run python ../testdata/generate/make_doc_figures.py
+```
