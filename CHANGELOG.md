@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Both HTML viewers have **Az / El / Zoom** fields next to the view presets. Type an azimuth or elevation (degrees) or a zoom (%) and press Enter for an exact view. Elevation goes all the way round, by typing or dragging (e.g. Az −35, El 158 is Iso with Z pointing down). The fields follow the presets, dragging and the wheel, and the captions of the 3D-view PNG, the page PNG and the GIF record the angles (`az -35°, el 22°`). The MATLAB-built viewers have them too.
 
