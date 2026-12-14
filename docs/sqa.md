@@ -52,6 +52,9 @@ ODS_EVIDENCE_DIR=evidence uv run pytest -ra --junitxml=evidence/junit.xml --cov
 - Dependencies are pinned in `uv.lock`; CI runs `uv sync --locked` with a pinned uv version, and
   GitHub Actions are pinned to commit SHAs.
 - `.gitattributes` fixes text files to LF so results and hashes do not depend on the checkout OS.
+- Code follows `CODING_STANDARDS.md`, with the Python and MATLAB binding in `CLAUDE.md`. CI
+  enforces only passing tests (Python, and MATLAB on Octave) and the gates below; the rest of the
+  standards is checked in review.
 - Quality gates in CI: `ruff check` (bug-finding rules, `pyproject.toml`) and a coverage floor
   (`fail_under`, currently 90 % against a measured 96.5 %).
 - The ruleset requires no approving review (single maintainer): there is **no independent review**.

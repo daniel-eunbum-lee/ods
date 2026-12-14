@@ -18,8 +18,9 @@ dist/
 /matlab/data/
 /matlab/outputs/
 
-# Local tool config
-.claude/
+# Local tool config (the project's agents in .claude/agents/ are shared)
+/.claude/*
+!/.claude/agents/
 
 # OS / editor
 .DS_Store

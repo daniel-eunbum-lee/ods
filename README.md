@@ -170,6 +170,8 @@ addpath('matlab/tests'); run_tests
 
 GitHub Actions runs the Python suite on every push to main and every pull request (Python 3.11 and 3.14 on Linux, 3.14 on Windows; see [`.github/workflows/tests.yml`](.github/workflows/tests.yml)), and the MATLAB suite on GNU Octave and, where MathWorks' action can set it up, on MATLAB itself ([`.github/workflows/matlab.yml`](.github/workflows/matlab.yml)). Both run the shared cases in `testdata/`.
 
+Code in both languages follows [CODING_STANDARDS.md](CODING_STANDARDS.md); the Python and MATLAB specifics (naming, linter, test framework) are in [CLAUDE.md](CLAUDE.md).
+
 [PLAN.md](PLAN.md) records the design decisions made during the initial build.
 
 ## License
