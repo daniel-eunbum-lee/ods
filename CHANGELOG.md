@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CI: the real-MATLAB job (`MATLAB tests (MATLAB, ubuntu-latest)`) is now blocking and a required check on `main`, so a change cannot merge unless the MATLAB suite, which checks MATLAB against the Python results on the shared cases, passes on real MATLAB. The Octave job stays as a rough check; GNU Octave is not a target platform.
+- Docs: a systems-engineering baseline in `docs/se/`: stakeholder needs, a concept of operations, a decision log, and requirements at two levels (41 system requirements `SYS-nn` and their detailed requirements `DSR-<area>-<nn>`, each with its verification and status), with a gap report. `docs/se/requirements.md` is now the verification matrix of record; the `docs/sqa.md` table of R1–R19 is frozen as a historical mapping to the new system requirements, and R18 now states the SDOF limit the test uses (1 % at hp = 0.1 Hz, 1.5 % at hp = 1 Hz). A new test, `python/tests/test_requirements_doc.py`, checks on every CI run that the requirements document stays consistent (IDs, parent links, need coverage, status roll-ups and counts, cited tests). No change to the tool.
 
 ## 0.6.0
 
