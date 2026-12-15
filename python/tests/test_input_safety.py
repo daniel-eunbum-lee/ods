@@ -277,7 +277,7 @@ def test_viewer_embeds_hostile_text_and_non_finite_numbers_safely(results, tmp_p
     block = _data_block(html)
     assert not re.search(r"[<>&]", block)  # nothing the HTML parser could act on
     data = json.loads(block, parse_constant=lambda c: pytest.fail(f"non-JSON constant {c}"))
-    assert [ch["name"] for ch in data["ch"]] == names  # JSON.parse gives back the original text
+    assert [ch["name"] for ch in data["channels"]] == names  # JSON.parse gives back the original text
     assert data["meta"]["title"] == "<b>title</b>"
     assert html.count("</script>") == 2  # the data block and the main script, nothing injected
 

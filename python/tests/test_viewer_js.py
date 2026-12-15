@@ -35,6 +35,7 @@ TEMPLATES = [PKG / "viewer_template.html", PKG / "transient_viewer_template.html
 EXPORT_BLOCK = re.compile(r"// ---------- export \(shared\) ----------.*?// ---------- end export ----------", re.S)
 CAMERA_BLOCK = re.compile(r"// ---------- camera \(shared\) ----------.*?// ---------- end camera ----------", re.S)
 DATA = re.compile(r'<script id="ods-data" type="application/json">(.*?)</script>', re.S)
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "data"
 
 
 @pytest.fixture(scope="module")
@@ -311,15 +312,15 @@ def _page_data(page: Path) -> dict:
 
 def _expected_views(data: dict, mode: str, svd: bool) -> np.ndarray:
     """What the page should show over the response channels: raw -> rel -> el, then minus view N."""
-    resp = data["resp"]
+    resp = data["responses"]
     x = np.array(data["disp"])[resp]
     if mode != "abs":
-        dots = np.array([np.dot(data["ch"][c]["dir"], data["meta"]["excitation"]) for c in resp])
+        dots = np.array([np.dot(data["channels"][c]["dir"], data["meta"]["excitation"]) for c in resp])
         x = x - np.outer(dots, data["tableDisp"])
     if mode == "el":
-        x = np.array(data["rigidR"]) @ x
+        x = np.array(data["rigidProjector"]) @ x
     if svd:
-        x = x - np.array(data["svdN"]) @ x
+        x = x - np.array(data["svdNoise"]) @ x
     return x
 
 
@@ -331,12 +332,12 @@ def test_transient_viewer_svd_switch_cleans_every_view(node, transient_page, mod
     ]
     opened, off, on = _harness(node, transient_page, actions)
     assert opened["svd"] is True  # built with svd on
-    resp = data["resp"]
+    resp = data["responses"]
     for res, svd in ((off, False), (on, True)):
         got = np.array(res["arrays"])[resp]
         want = _expected_views(data, mode, svd)
         assert np.allclose(got, want, rtol=0, atol=1e-9 * np.abs(want).max())
-    assert on["events"] == [e["i"] for e in data["events"]] and off["events"] == [e["i"] for e in data["eventsRaw"]]
+    assert on["events"] == [e["sample"] for e in data["events"]] and off["events"] == [e["sample"] for e in data["eventsRaw"]]
     assert not np.allclose(np.array(on["arrays"])[resp], np.array(off["arrays"])[resp])  # the switch changes the view
     if mode != "el":  # the control channel is never cleaned
         c = data["meta"]["control"]
@@ -351,15 +352,15 @@ def test_transient_viewer_opens_in_the_state_it_was_built_with(node, tmp_path):
     build_transient_viewer(run_transient(test, hp=10.0, svd=False), page)
     opened, on = _harness(node, page, [{"op": "view", "mode": "el", "qty": "acc"}, {"op": "view", "svd": True, "mode": "el", "qty": "acc"}])
     data = _page_data(page)
-    assert opened["svd"] is False and opened["events"] == [e["i"] for e in data["eventsRaw"]]
-    assert on["svd"] is True and on["events"] == [e["i"] for e in data["events"]]
+    assert opened["svd"] is False and opened["events"] == [e["sample"] for e in data["eventsRaw"]]
+    assert on["svd"] is True and on["events"] == [e["sample"] for e in data["events"]]
 
 
 def test_transient_viewer_without_svd_data_keeps_the_switch_off(node, tmp_path, transient_page):
     """A page with no noise matrix (e.g. hand-built data) cannot switch the cleaning on."""
     html = transient_page.read_text(encoding="utf-8")
     data = _page_data(transient_page)
-    data["svdN"] = []
+    data["svdNoise"] = []
     page = tmp_path / "nosvd.html"
     page.write_text(html.replace(DATA.search(html).group(1), embed_json(data)), encoding="utf-8")
     opened, tried = _harness(node, page, [{"op": "view", "mode": "el", "qty": "disp"}, {"op": "view", "svd": True, "mode": "el", "qty": "disp"}])
@@ -450,3 +451,60 @@ def test_elevation_goes_all_the_way_round(node, request, page):
     # The drag is re-anchored where it crosses the top, so moving right afterwards turns the flipped way.
     assert r[8]["pitch"] == pytest.approx(110 * deg) and r[8]["yaw"] == pytest.approx(-1.0)
 
+
+# The data keys each kind of page looks for and does not find: what its writer leaves out on purpose
+# (one control: no per-bin table scale; field data: no table motion). Any other miss is a key the
+# writer and the page script name differently.
+ABSENT_KEYS = {
+    "spectral": {"D.tableScale"},
+    "spectral-multi": set(),
+    "spectral-field": {"D.tableScale"},
+    "transient": set(),
+    "transient-field": {"D.tableAcc", "D.tableDisp"},
+}
+
+
+@pytest.fixture(scope="module")
+def audit_pages(tmp_path_factory, spectral_page, transient_page) -> dict[str, Path]:
+    """One page of each kind: spectral with one control, several controls and field data; transient
+    with a control and field data."""
+    d = tmp_path_factory.mktemp("audit")
+    field = load_test(TESTDATA / "parity-field")
+    pages = {"spectral": spectral_page, "transient": transient_page}
+    pages["spectral-multi"] = build_viewer(run(load_test(TESTDATA / "parity-multi")), d / "multi.html")
+    pages["spectral-field"] = build_viewer(run(field), d / "field.html")
+    pages["transient-field"] = build_transient_viewer(run_transient(field, hp=10.0), d / "transient-field.html")
+    return pages
+
+
+@pytest.mark.parametrize("kind", list(ABSENT_KEYS))
+def test_viewer_reads_only_data_keys_the_writer_emits(node, audit_pages, kind):
+    """The export buttons, every view, peak or event, a channel picked in the table and the plot
+    tooltip: the page reads no data key its writer does not emit (a key renamed on one side only
+    would read as undefined), and the header, readouts and lists show no undefined or NaN."""
+    page = audit_pages[kind]
+    data = _page_data(page)
+    transient = kind.startswith("transient")
+    select = [e["sample"] for e in data["events"]][:3] if transient else [p["bin"] for p in data["peaks"]][:3]
+    assert select, "the page has no peak or event to select"
+    texts = (
+        ["meta", "eventHint", "events", "rMax", "keySelName", "histTip"]
+        if transient
+        else ["meta", "specTitle", "peaks", "rMax", "keySelName", "specTip"]
+    )
+    exports = ("png3d", "pngHist", "savePage", "gif") if transient else ("png3d", "pngPlots", "savePage", "gif")
+    audit = {
+        "op": "audit",
+        "modes": ["abs", "rel", "el"] if data["meta"]["control"] >= 0 else ["abs"],
+        "select": select,
+        "channel": data["responses"][0],
+        "hover": ["histOv"] if transient else ["specOv", "cohOv"],
+        "ids": texts,
+    }
+    if transient:
+        audit["qtys"] = ["disp", "acc"]
+    *_, res = _harness(node, page, [{"op": "click", "id": i} for i in exports] + [audit])
+    assert set(res["missing"]) == ABSENT_KEYS[kind]
+    for element, text in res["text"].items():
+        assert "undefined" not in text and "NaN" not in text, (element, text)
+        assert text.strip(" |"), f"{element} is empty"

@@ -319,7 +319,7 @@ def test_field_data_gives_the_absolute_view_only(shock, tmp_path):
     head = (tmp_path / "transient_events.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "elastic" not in head and "rel" not in head
     data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html"))
-    assert data["meta"]["control"] == -1 and "tableAcc" not in data and data["rigidR"] == []
+    assert data["meta"]["control"] == -1 and "tableAcc" not in data and data["rigidProjector"] == []
 
 
 # ---------- events ----------
@@ -441,17 +441,17 @@ def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
     data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html", title="<i>t</i>", max_points=500))
     assert data["meta"]["title"] == "<i>t</i>" and data["meta"]["step"] == int(np.ceil(res.t.size / 500))
     assert len(data["t"]) <= 500 + len(res.events_svd) + len(res.events_raw)
-    assert data["meta"]["svd"] is True and data["meta"]["svd_rank"] == res.svd_rank and data["meta"]["svd_dirs"] == res.svd_dirs
-    N = np.array(data["svdN"])
+    assert data["meta"]["svd"] is True and data["meta"]["svdRank"] == res.svd_rank and data["meta"]["svdNDirections"] == res.svd_dirs
+    N = np.array(data["svdNoise"])
     for events, key, svd in ((res.events_svd, "events", True), (res.events_raw, "eventsRaw", False)):
         assert len(data[key]) == len(events)
         for e, ev in zip(events, data[key]):
-            assert data["t"][ev["i"]] == pytest.approx(e.t, abs=1e-9)
+            assert data["t"][ev["sample"]] == pytest.approx(e.t, abs=1e-9)
             # What the page computes: the raw arrays are embedded, then rel, el and (on) el - el N.
-            rel = np.array(data["disp"])[res.test.responses, ev["i"]] - np.array(data["tableDisp"])[ev["i"]] * (
+            rel = np.array(data["disp"])[res.test.responses, ev["sample"]] - np.array(data["tableDisp"])[ev["sample"]] * (
                 res.test.channel_dirs[res.test.responses] @ res.test.excitation_axis
             )
-            el = np.array(data["rigidR"]) @ rel
+            el = np.array(data["rigidProjector"]) @ rel
             if svd:
                 el = el - N @ el
             assert np.linalg.norm(el) == pytest.approx(e.norm_mm, rel=1e-3)
@@ -459,7 +459,7 @@ def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
     assert np.allclose(np.array(data["disp"]).T, res.disp_raw[idx], rtol=1e-6, atol=1e-6 * np.abs(res.disp_raw).max())
     assert len(data["acc"]) == len(test.channel_names) and data["meta"]["control"] == test.control
     off = _viewer_data(build_transient_viewer(run_transient(test, svd=False), tmp_path / "off.html", max_points=500))
-    assert off["meta"]["svd"] is False and off["svdN"] == data["svdN"] and off["eventsRaw"] == data["eventsRaw"]
+    assert off["meta"]["svd"] is False and off["svdNoise"] == data["svdNoise"] and off["eventsRaw"] == data["eventsRaw"]
     assert off["disp"] == data["disp"]  # the same raw data either way: only the opening state differs
 
 
@@ -672,7 +672,7 @@ def test_hand_built_results_without_svd_fields_export_and_view(shock, tmp_path):
     z = np.load(tmp_path / "transient_results.npz")  # loads without allow_pickle
     assert not {"svd", "svd_s", "svd_noise"} & set(z.files)
     data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html"))
-    assert data["svdN"] == [] and data["eventsRaw"] == data["events"]  # the page disables its switch
+    assert data["svdNoise"] == [] and data["eventsRaw"] == data["events"]  # the page disables its switch
 
 
 def test_export_records_the_svd(shock, tmp_path):

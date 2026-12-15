@@ -15,6 +15,13 @@
 //                                     records): S.yaw/pitch/zoom, the Az/El/Zoom fields, the lit
 //                                     presets, the caption's view tag, and axes: the page's project()
 //                                     of the unit X/Y/Z from the model centre ([right, up, depth])
+//          {"op": "audit", "modes": [...], "qtys": [...]?, "select": [k, ...], "channel": c, "hover": [...], "ids": [...]}
+//                                     -> {missing, text}: shows each mode (and quantity), selects each
+//                                     bin or sample k, clicks channel c in the table, moves the mouse
+//                                     over the middle of each plot overlay in hover, then gives the data keys the page
+//                                     read but the data lacks ("D.meta.x", "D.peaks[].y") and the
+//                                     text and HTML of the elements named in ids. With an audit
+//                                     action the data object is wrapped to record those reads.
 // Canvases draw nothing but record which canvases are drawn onto them; a saved PNG is JSON
 // {w, h, layers: [ids drawn, in order]}. getImageData returns pixels that change with every call, so a GIF of
 // n frames has n different frames. Downloads (<a download> clicks) are captured, not written.
@@ -100,7 +107,26 @@ global.requestAnimationFrame = (f) => { if (f.name !== "tick") setTimeout(f, 0);
 URL.createObjectURL = (b) => { const u = `blob:${nextUrl++}`; blobs.set(u, b); return u; };
 URL.revokeObjectURL = () => {};
 
-const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(typeof setSvd === \"function\" ? { setSvd, viewArrays } : {}), viewTag, project, ext };")();
+// Audit: wrap the page's data so a read of a key it does not hold is recorded (a renamed key
+// that a writer or the script missed would otherwise read as undefined without an error).
+const missing = new Set();
+global.__odsWrap = function wrap(o, path) {
+  if (o === null || typeof o !== "object") return o;
+  return new Proxy(o, {
+    get(t, k) {
+      if (typeof k === "string" && !/^\d+$/.test(k) && !Reflect.has(t, k)) missing.add(path + "." + k);
+      return wrap(t[k], Array.isArray(t) ? path + "[]" : path + "." + String(k));
+    },
+  });
+};
+const PARSE = 'const D = JSON.parse(document.getElementById("ods-data").textContent);';
+let pageScript = script;
+if (actions.some((a) => a.op === "audit")) {
+  pageScript = script.replace(PARSE, 'const D = __odsWrap(JSON.parse(document.getElementById("ods-data").textContent), "D");');
+  if (pageScript === script) throw new Error("audit: the data line of the page script was not found");
+}
+const api = new Function(pageScript + "\n;return { encodeGif, fileStem, S, D, setMode, select, " +
+  "...(typeof setSvd === \"function\" ? { setSvd, viewArrays, setQty } : {}), viewTag, project, ext };")();
 
 (async () => {
   const out = [];
@@ -127,7 +153,7 @@ const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(ty
     } else if (a.op === "view") {
       if (a.svd !== undefined) api.setSvd(a.svd);
       const v = api.viewArrays(a.mode, a.qty);
-      out.push({ svd: api.S.svd, events: api.D.events.map(e => e.i), arrays: v.map(x => Array.from(x)) });
+      out.push({ svd: api.S.svd, events: api.D.events.map(e => e.sample), arrays: v.map(x => Array.from(x)) });
     } else if (a.op === "camera") {
       getEl("gif").disabled = !!a.gifBusy;
       for (const [id, v] of Object.entries(a.type || {})) { getEl(id).value = String(v); getEl(id).onchange({}); }
@@ -148,6 +174,19 @@ const api = new Function(script + "\n;return { encodeGif, fileStem, S, D, ...(ty
           return [q[0] - o[0], o[1] - q[1], q[2] - o[2]];
         }) });
       getEl("gif").disabled = false;
+    } else if (a.op === "audit") {
+      for (const mode of a.modes) {
+        api.setMode(mode);
+        for (const q of a.qtys || [null]) {
+          if (q) api.setQty(q);
+          for (const k of a.select) api.select(k);
+        }
+      }
+      const row = { target: { closest: () => ({ dataset: { c: String(a.channel) } }) } };  // a click on the channel's table row
+      (getEl("tbody").listeners.click || []).forEach((f) => f(row));
+      for (const ov of a.hover || []) (getEl(ov).listeners.mousemove || []).forEach((f) => f({ clientX: 400 }));
+      const text = Object.fromEntries(a.ids.map((id) => [id, getEl(id).textContent + " | " + getEl(id).innerHTML]));
+      out.push({ missing: [...missing].sort(), text });
     } else {
       throw new Error("unknown op " + a.op);
     }

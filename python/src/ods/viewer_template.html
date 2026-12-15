@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5nRDUao/3DIAlL6f7cuy7LbwCCS6VBK3VHYqgtbBHDg='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wsfnBtrYY3V4ECI9FWF7z8QGrlIWsIhHyN6fqnNBF1g='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODS Viewer</title>
 <style>
@@ -188,7 +188,7 @@ tbody tr { cursor: pointer; }
 "use strict";
 const D = JSON.parse(document.getElementById("ods-data").textContent);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const NF = D.f.length, NCH = D.ch.length;
+const NF = D.f.length, NCH = D.channels.length;
 const G0 = 9.80665;
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // A shaker test has a control (table) channel: absolute, relative and elastic views. Field data
@@ -198,12 +198,12 @@ const REF = HAS_CTRL ? D.meta.control : D.meta.reference;
 // Several controls: T is per unit of the combined (average or max) control level, and the table
 // moves SCALE[k] of that level; one control (or older data) means SCALE = 1.
 const CTRLS = D.meta.controls || (HAS_CTRL ? [D.meta.control] : []);
-const SCALE = D.scale || null;
+const SCALE = D.tableScale || null;
 const tableAt = (k) => SCALE ? SCALE[k] : 1;
 
 // ---------- state ----------
 const S = {
-  k: D.peaks.length ? D.peaks[0].i : 0,
+  k: D.peaks.length ? D.peaks[0].bin : 0,
   mode: "abs", playing: true, gain: 1, speed: 0.6,
   yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1,
   labels: false, selCh: -1, phase: 0,
@@ -213,10 +213,10 @@ const S = {
 /** Scale from (unit of accel per unit input) to mm per unit input at bin k: x = a / (-w^2). */
 function dispScale(k) {
   const w = 2 * Math.PI * D.f[k];
-  return w > 0 ? -D.meta.to_si * 1000 / (w * w) : 0;
+  return w > 0 ? -D.meta.toSi * 1000 / (w * w) : 0;
 }
 /** d.e for each channel: the table's contribution to an absolute reading. */
-const dDotE = D.ch.map(c => c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2]);
+const dDotE = D.channels.map(c => c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2]);
 /**
  * Per-view channel transmissibility arrays, built once per view:
  *  abs: T as measured;  rel: T - s d.e (motion relative to the table, which moves s; s = 1 for one control);
@@ -235,7 +235,7 @@ function viewArrays(mode) {
     re.push(r); im.push(i);
   }
   if (mode === "el") {
-    const R = D.rigidR, rs = D.resp;
+    const R = D.rigidProjector, rs = D.responses;
     const outRe = rs.map(() => new Float64Array(NF)), outIm = rs.map(() => new Float64Array(NF));
     rs.forEach((_, a) => rs.forEach((cb, b) => {
       const w = R[a][b]; if (w === 0) return;
@@ -260,10 +260,10 @@ function nodeShapes(k, mode) {
       out.set(n.id, { re: D.meta.excitation.map(e => e * a), im: [0, 0, 0], measured: true });
       continue;
     }
-    const pr = D.proj[n.id];
+    const pr = D.projectors[n.id];
     if (!pr) { out.set(n.id, { re: [0, 0, 0], im: [0, 0, 0], measured: false }); continue; }
     const re = [0, 0, 0], im = [0, 0, 0];
-    pr.idx.forEach((c, j) => {
+    pr.channelIdx.forEach((c, j) => {
       const [tr, ti] = chanT(k, c, mode);
       for (let a = 0; a < 3; a++) { re[a] += pr.P[a][j] * tr * sc; im[a] += pr.P[a][j] * ti * sc; }
     });
@@ -281,9 +281,9 @@ function mpc(vals) {
   return ((l1 - l2) / (l1 + l2)) ** 2;
 }
 /** Channels in the shape (all but a control; a reference is part of the structure). */
-const resp = D.resp;
+const resp = D.responses;
 /** Channels other than the reference: the reference's own coherence is 1 by definition. */
-const obs = D.ch.map((_, c) => c).filter(c => c !== REF);
+const obs = D.channels.map((_, c) => c).filter(c => c !== REF);
 const meanCoh = D.f.map((_, k) => obs.reduce((s, c) => s + D.coh[c][k], 0) / obs.length);
 const minCoh = D.f.map((_, k) => Math.min(...obs.map(c => D.coh[c][k])));
 // Field data plots the response ASDs (what its peaks are picked from); T there is a ratio to
@@ -442,7 +442,7 @@ function drawTriad(ctx, w, h) {
 // ---------- spectrum plots ----------
 const PAD = { l: 52, r: 12, t: 8, b: 22 };
 // The x axis is logarithmic: start at the first positive bin, or log10(0) = -Infinity hangs niceLogTicks.
-const kLo = Math.max(0, D.f.findIndex(f => f > 0 && f >= D.meta.band[0] * 0.8));
+const kLo = Math.max(0, D.f.findIndex(f => f > 0 && f >= D.meta.bandHz[0] * 0.8));
 const fLo = D.f[kLo], fHi = D.f[NF - 1];
 function xOf(f, w) { return PAD.l + (Math.log10(f) - Math.log10(fLo)) / (Math.log10(fHi) - Math.log10(fLo)) * (w - PAD.l - PAD.r); }
 function fOfX(x, w) { return 10 ** (Math.log10(fLo) + (x - PAD.l) / (w - PAD.l - PAD.r) * (Math.log10(fHi) - Math.log10(fLo))); }
@@ -489,7 +489,7 @@ function drawSpec() {
   // peak markers
   ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
   D.peaks.forEach((p, i) => {
-    const x = xOf(D.f[p.i], w), y = specY(C.norm[p.i]);
+    const x = xOf(D.f[p.bin], w), y = specY(C.norm[p.bin]);
     ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * Math.PI); ctx.fillStyle = css("--series-1"); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
     ctx.fillStyle = css("--text-secondary"); ctx.fillText(String(i + 1), x, y - 8);
@@ -541,12 +541,12 @@ function bindPlot(ovId, tipId, tipText) {
     const x = e.clientX - r.left;
     // snap to a nearby peak marker when within 6 px, else the nearest bin
     let k = kOfF(fOfX(x, r.width));
-    for (const p of D.peaks) if (Math.abs(xOf(D.f[p.i], r.width) - x) < 6) k = p.i;
+    for (const p of D.peaks) if (Math.abs(xOf(D.f[p.bin], r.width) - x) < 6) k = p.bin;
     select(k);
   });
 }
 bindPlot("specOv", "specTip", (k) => `<b>${fmtHz(D.f[k])}</b> · norm ${curves().norm[k].toFixed(1)} dB` +
-  (S.selCh >= 0 ? ` · ${esc(D.ch[S.selCh].name)} ${curves().ch[resp.indexOf(S.selCh)][k].toFixed(1)} dB` : ""));
+  (S.selCh >= 0 ? ` · ${esc(D.channels[S.selCh].name)} ${curves().ch[resp.indexOf(S.selCh)][k].toFixed(1)} dB` : ""));
 bindPlot("cohOv", "cohTip", (k) => `<b>${fmtHz(D.f[k])}</b> · mean ${meanCoh[k].toFixed(3)} · min ${minCoh[k].toFixed(3)}`);
 
 // ---------- readouts, table, peaks ----------
@@ -567,7 +567,7 @@ function dirLabel(d) {
 function updateTable() {
   const tb = document.getElementById("tbody");
   const sc = dispScale(S.k);
-  tb.innerHTML = D.ch.map((ch, c) => {
+  tb.innerHTML = D.channels.map((ch, c) => {
     const [ar, ai] = chanT(S.k, c, "abs"), [vr, vi] = chanT(S.k, c, S.mode);
     const ph = Math.atan2(vi, vr) * 180 / Math.PI;
     const coh = D.coh[c][S.k];
@@ -581,14 +581,14 @@ document.getElementById("tbody").addEventListener("click", (e) => {
   const c = +tr.dataset.c;
   S.selCh = (S.selCh === c || !resp.includes(c)) ? -1 : c;
   document.getElementById("keySel").style.display = S.selCh >= 0 ? "" : "none";
-  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.ch[S.selCh].name : "";
+  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.channels[S.selCh].name : "";
   updateTable(); drawSpec();
 });
 function renderPeaks() {
   const el = document.getElementById("peaks");
   if (!D.peaks.length) { el.innerHTML = '<div class="hint">No peaks passed the prominence/coherence gates.</div>'; return; }
   el.innerHTML = D.peaks.map((p, i) =>
-    `<button class="peak${p.i === S.k ? " on" : ""}" data-k="${p.i}"><span class="n">${i + 1}</span><span class="f">${fmtHz(p.f)}</span>` +
+    `<button class="peak${p.bin === S.k ? " on" : ""}" data-k="${p.bin}"><span class="n">${i + 1}</span><span class="f">${fmtHz(p.f)}</span>` +
     `<span class="s">γ² ${p.coh.toFixed(2)}</span></button>`).join("");
   el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => select(+b.dataset.k)));
 }
@@ -695,10 +695,10 @@ window.addEventListener("keydown", (e) => {
 // ---------- meta + loop ----------
 const m = D.meta;
 document.getElementById("meta").textContent = (HAS_CTRL
-  ? `${m.title} · input ${m.grms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]}` +
-    (CTRLS.length > 1 ? ` (${CTRLS.length} controls, ${m.scheme})` : "") + " · "
-  : `${m.title} · reference ${D.ch[REF].name} ${m.grms.toFixed(2)} ${m.units} rms · `) +
-  `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.n_avg} averages) · ${resp.length} response channels`;
+  ? `${m.title} · input ${m.inputRms.toFixed(2)} ${m.units} rms along ${["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)]}` +
+    (CTRLS.length > 1 ? ` (${CTRLS.length} controls, ${m.controlScheme})` : "") + " · "
+  : `${m.title} · reference ${D.channels[REF].name} ${m.inputRms.toFixed(2)} ${m.units} rms · `) +
+  `fs ${m.fs} Hz · Δf ${m.df.toFixed(3)} Hz (Hann, 50% overlap, ${m.nAvg} averages) · ${resp.length} response channels`;
 
 // ---------- export (shared) ----------
 // Identical in viewer_template.html and transient_viewer_template.html (a test compares them).

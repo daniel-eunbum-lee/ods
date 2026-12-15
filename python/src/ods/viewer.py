@@ -69,19 +69,19 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             "title": title,
             "fs": test.fs,
             "df": float(spectra.f[1] - spectra.f[0]),
-            "n_avg": spectra.n_avg,
+            "nAvg": spectra.n_avg,
             "units": test.units,
-            "to_si": G0 if test.units.lower() == "g" else 1.0,
+            "toSi": G0 if test.units.lower() == "g" else 1.0,
             "excitation": test.excitation_axis.tolist() if test.has_control else [],
-            "band": list(res.band),
+            "bandHz": list(res.band),
             "control": int(test.control) if test.has_control else -1,  # -1: field data, Absolute view only
             "reference": int(test.reference),
             "controls": test.controls.tolist(),
-            "scheme": (test.control_scheme or "single") if test.has_control else "none",
-            "grms": input_rms,
+            "controlScheme": (test.control_scheme or "single") if test.has_control else "none",
+            "inputRms": input_rms,
         },
         "f": _round_sig_figs(spectra.f[in_view], 7),
-        "ch": [
+        "channels": [
             {"name": name, "node": int(node), "dir": [round(float(v), 6) for v in direction]}
             for name, node, direction in zip(test.channel_names, test.channel_nodes, test.channel_dirs)
         ],
@@ -93,17 +93,19 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             for i, (x, y, z), b in zip(test.node_ids, test.node_xyz, test.node_is_base)
         ],
         "lines": [[int(a), int(b)] for a, b in test.lines],
-        "resp": test.responses.tolist(),
-        "rigidR": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
-        "proj": {str(node_id): {"idx": channel_idx.tolist(), "P": np.round(P, 8).tolist()} for node_id, (channel_idx, P) in projectors.items()},
+        "responses": test.responses.tolist(),
+        "rigidProjector": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
+        "projectors": {
+            str(node_id): {"channelIdx": channel_idx.tolist(), "P": np.round(P, 8).tolist()} for node_id, (channel_idx, P) in projectors.items()
+        },
         "peaks": [
-            {"i": int(bin_to_display_index[peak.index]), "f": peak.f, "db": peak.indicator_db, "coh": peak.coh}
+            {"bin": int(bin_to_display_index[peak.index]), "f": peak.f, "indicatorDb": peak.indicator_db, "coh": peak.coh}
             for peak in res.peaks
             if bin_to_display_index[peak.index] >= 0
         ],
     }
     if several_controls:  # table motion per unit of controlled level, for the relative view and base nodes
-        data["scale"] = _round_sig_figs(res.ctrl_scale[in_view], 6)
+        data["tableScale"] = _round_sig_figs(res.ctrl_scale[in_view], 6)
     if not test.has_control:  # field data: peaks come from the response ASDs, so plot those
         data["asd"] = [_round_sig_figs(spectra.Gxx[in_view, c]) for c in range(spectra.Gxx.shape[1])]
     # read_text turns any CRLF into LF and newline="\n" keeps it that way on Windows: the page's
@@ -119,7 +121,7 @@ def _geometry_json(test) -> dict:
     (the spectral viewer builds the same keys inline in ``build_viewer``)."""
     projectors = node_projectors(test.node_ids, test.channel_nodes, test.channel_dirs, test.responses)
     return {
-        "ch": [
+        "channels": [
             {"name": name, "node": int(node), "dir": [round(float(v), 6) for v in direction]}
             for name, node, direction in zip(test.channel_names, test.channel_nodes, test.channel_dirs)
         ],
@@ -128,8 +130,10 @@ def _geometry_json(test) -> dict:
             for i, (x, y, z), b in zip(test.node_ids, test.node_xyz, test.node_is_base)
         ],
         "lines": [[int(a), int(b)] for a, b in test.lines],
-        "resp": test.responses.tolist(),
-        "proj": {str(node_id): {"idx": channel_idx.tolist(), "P": np.round(P, 8).tolist()} for node_id, (channel_idx, P) in projectors.items()},
+        "responses": test.responses.tolist(),
+        "projectors": {
+            str(node_id): {"channelIdx": channel_idx.tolist(), "P": np.round(P, 8).tolist()} for node_id, (channel_idx, P) in projectors.items()
+        },
     }
 
 
@@ -159,7 +163,7 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
 
     def _events_json(events):
         chosen = res.events if events is None else events
-        return [{"i": display_position[event.index], "t": event.t, "norm": event.norm_mm, "ch": event.channel} for event in chosen]
+        return [{"sample": display_position[event.index], "t": event.t, "normMm": event.norm_mm, "channel": event.channel} for event in chosen]
 
     data = {
         "meta": {
@@ -169,23 +173,23 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
             "excitation": test.excitation_axis.tolist() if test.has_control else [],
             "control": int(test.control) if test.has_control else -1,
             "controls": test.controls.tolist(),
-            "hp": res.hp,
-            "lp": res.lp,
-            "baseline": round(res.baseline, 6),
-            "window": [round(res.window[0], 6), round(res.window[1], 6)],
-            "min_spacing": res.min_spacing,
-            "event_view": res.event_view,
-            "n_samples": int(res.t.size),
+            "highpassHz": res.hp,
+            "lowpassHz": res.lp,
+            "baselineS": round(res.baseline, 6),
+            "windowS": [round(res.window[0], 6), round(res.window[1], 6)],
+            "minSpacingS": res.min_spacing,
+            "eventView": res.event_view,
+            "nSamples": int(res.t.size),
             "step": decimation_step,
             "svd": bool(res.svd),
-            "svd_rank": int(res.svd_rank),
-            "svd_dirs": int(res.svd_dirs),
+            "svdRank": int(res.svd_rank),
+            "svdNDirections": int(res.svd_dirs),
         },
         "t": _round_sig_figs(res.t[display_samples], 9),
         "acc": [_round_sig_figs(acc[display_samples, c], 7) for c in range(acc.shape[1])],
         "disp": [_round_sig_figs(disp[display_samples, c], 7) for c in range(disp.shape[1])],
-        "rigidR": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
-        "svdN": np.round(res.svd_noise, 10).tolist() if res.svd_noise is not None else [],  # []: no switch
+        "rigidProjector": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
+        "svdNoise": np.round(res.svd_noise, 10).tolist() if res.svd_noise is not None else [],  # []: no switch
         "events": _events_json(res.events_svd),
         "eventsRaw": _events_json(res.events_raw),
         **_geometry_json(test),
