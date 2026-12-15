@@ -71,8 +71,9 @@ reference version.
 ## Facts a reviewer or contributor needs
 
 - The `main` ruleset requires a PR and the checks named exactly `Python 3.11 (ubuntu-latest)`,
-  `Python 3.14 (ubuntu-latest)` and `Python 3.14 (windows-latest)`. Do not rename the job or matrix
-  in `.github/workflows/tests.yml`.
+  `Python 3.14 (ubuntu-latest)`, `Python 3.14 (windows-latest)` and
+  `MATLAB tests (MATLAB, ubuntu-latest)`. Do not rename the jobs or matrix in
+  `.github/workflows/tests.yml` and `.github/workflows/matlab.yml`.
 - Layout: `python/` (package, `pyproject.toml`, `uv.lock`, tests), `matlab/` (`toolbox/` is what users install, `tests/`), and `testdata/` shared by both. Run `uv` commands from `python/`.
 - Shared language-neutral test cases live in `testdata/cases/` (see `testdata/README.md`).
 - Package manager is `uv` (pinned in CI); keep `python/uv.lock` changes minimal and keep its `revision` line.
