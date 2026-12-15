@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QYXSqj1Tp5Mg+qTkvCfgZMyW35c8GtjcYXxWiWdO6KY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Qd1aQ5ehzxPT6HKd/MspwlRPKNcXTIsJ2K2s+NkTqOw='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Transient ODS Viewer</title>
 <style>
@@ -190,84 +190,85 @@ tbody tr { cursor: pointer; }
 <script id="ods-data" type="application/json">/*__ODS_DATA__*/</script>
 <script>
 "use strict";
-const D = JSON.parse(document.getElementById("ods-data").textContent);
+const data = JSON.parse(document.getElementById("ods-data").textContent);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const NT = D.t.length, NCH = D.channels.length;
+const N_SAMPLES = data.t.length, N_CHANNELS = data.channels.length;
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // A shaker test has a control (table) channel: absolute, relative and elastic views. Field data
 // (control = -1) has no known table motion, so Absolute only.
-const HAS_CTRL = D.meta.control >= 0;
-const CTRLS = D.meta.controls || [];
-const resp = D.responses;
-// SVD noise removal: view_clean = view - view[resp] N over the response channels (N symmetric).
+const HAS_CTRL = data.meta.control >= 0;
+const CONTROL_CHANNELS = data.meta.controls || [];
+const responseChannels = data.responses;
+// SVD noise removal: view_clean = view - view[responseChannels] N over the response channels (N symmetric).
 // The page embeds the raw data, N and the events of both states, so it can switch either way.
-const SVD_N = D.svdNoise || [];
-const EVENTS = { true: D.events, false: D.eventsRaw || D.events };
-const HAS_SVD = SVD_N.length === resp.length && resp.length > 0;
+const SVD_NOISE = data.svdNoise || [];
+const EVENTS = { true: data.events, false: data.eventsRaw || data.events };
+const HAS_SVD = SVD_NOISE.length === responseChannels.length && responseChannels.length > 0;
 
 // ---------- state ----------
-const S = {
-  svd: HAS_SVD && !!D.meta.svd,
+const state = {
+  svd: HAS_SVD && !!data.meta.svd,
   mode: HAS_CTRL ? "el" : "abs", qty: "disp", playing: false, gain: 1, rate: 0.01,
-  yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1, labels: false, selCh: -1, tPlay: 0,
+  yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1, labels: false, selectedChannel: -1, tPlay: 0,
 };
-D.events = EVENTS[S.svd];
-S.k = D.events.length ? D.events[0].sample : 0;
+data.events = EVENTS[state.svd];
+state.sample = data.events.length ? data.events[0].sample : 0;
 
 // ---------- numerics ----------
 /** d.e for each channel: the table's contribution to an absolute reading. */
-const dDotE = D.channels.map(c => HAS_CTRL ? c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2] : 0);
+const dDotE = data.channels.map(c => HAS_CTRL
+  ? c.dir[0] * data.meta.excitation[0] + c.dir[1] * data.meta.excitation[1] + c.dir[2] * data.meta.excitation[2] : 0);
 /**
  * Per-view channel time histories, built once per (view, quantity):
  *  abs: as measured (filtered);  rel: x - (d.e) x_table;  el: R rel over the response channels;
- *  with S.svd, each then minus view[resp] N (one matrix serves all three views: the rigid motion
+ *  with state.svd, each then minus view[responseChannels] N (one matrix serves all three views: the rigid motion
  *  is in the null space of N).
  * The filter and integration are linear and identical for every channel, so applying the views
  * after them is the same as before them.
  */
 const viewCache = {};
 function viewArrays(mode, qty) {
-  const key = mode + qty + S.svd;
+  const key = mode + qty + state.svd;
   if (viewCache[key]) return viewCache[key];
-  const src = qty === "acc" ? D.acc : D.disp;
-  const table = qty === "acc" ? D.tableAcc : D.tableDisp;
+  const src = qty === "acc" ? data.acc : data.disp;
+  const table = qty === "acc" ? data.tableAcc : data.tableDisp;
   const out = src.map(a => Float64Array.from(a));
-  if (mode !== "abs") for (let c = 0; c < NCH; c++) if (dDotE[c]) for (let k = 0; k < NT; k++) out[c][k] -= dDotE[c] * table[k];
+  if (mode !== "abs") for (let c = 0; c < N_CHANNELS; c++) if (dDotE[c]) for (let k = 0; k < N_SAMPLES; k++) out[c][k] -= dDotE[c] * table[k];
   if (mode === "el") {
-    const R = D.rigidProjector;
-    const el = resp.map(() => new Float64Array(NT));
-    resp.forEach((_, a) => resp.forEach((cb, b) => {
+    const R = data.rigidProjector;
+    const el = responseChannels.map(() => new Float64Array(N_SAMPLES));
+    responseChannels.forEach((_, a) => responseChannels.forEach((cb, b) => {
       const w = R[a][b]; if (w === 0) return;
       const s = out[cb], d = el[a];
-      for (let k = 0; k < NT; k++) d[k] += w * s[k];
+      for (let k = 0; k < N_SAMPLES; k++) d[k] += w * s[k];
     }));
-    for (let c = 0; c < NCH; c++) if (!resp.includes(c)) out[c].fill(0);
-    resp.forEach((c, a) => { out[c] = el[a]; });
+    for (let c = 0; c < N_CHANNELS; c++) if (!responseChannels.includes(c)) out[c].fill(0);
+    responseChannels.forEach((c, a) => { out[c] = el[a]; });
   }
-  if (S.svd) {
-    const noise = resp.map(() => new Float64Array(NT));
-    resp.forEach((_, a) => resp.forEach((cb, b) => {
-      const w = SVD_N[a][b]; if (w === 0) return;
+  if (state.svd) {
+    const noise = responseChannels.map(() => new Float64Array(N_SAMPLES));
+    responseChannels.forEach((_, a) => responseChannels.forEach((cb, b) => {
+      const w = SVD_NOISE[a][b]; if (w === 0) return;
       const s = out[cb], d = noise[a];
-      for (let k = 0; k < NT; k++) d[k] += w * s[k];
+      for (let k = 0; k < N_SAMPLES; k++) d[k] += w * s[k];
     }));
-    resp.forEach((c, a) => { const d = out[c], n = noise[a]; for (let k = 0; k < NT; k++) d[k] -= n[k]; });
+    responseChannels.forEach((c, a) => { const d = out[c], n = noise[a]; for (let k = 0; k < N_SAMPLES; k++) d[k] -= n[k]; });
   }
   return (viewCache[key] = out);
 }
 /** xyz vector per node at sample k for the current view and quantity. */
 function nodeVectors(k) {
-  const v = viewArrays(S.mode, S.qty);
-  const table = S.qty === "acc" ? D.tableAcc : D.tableDisp;
+  const v = viewArrays(state.mode, state.qty);
+  const table = state.qty === "acc" ? data.tableAcc : data.tableDisp;
   const out = new Map();
-  for (const n of D.nodes) {
+  for (const n of data.nodes) {
     // Base nodes move with the table (known only with a control); none in the relative/elastic views.
     if (n.base && HAS_CTRL) {
-      const a = S.mode === "abs" ? table[k] : 0;
-      out.set(n.id, { u: D.meta.excitation.map(e => e * a), measured: true });
+      const a = state.mode === "abs" ? table[k] : 0;
+      out.set(n.id, { u: data.meta.excitation.map(e => e * a), measured: true });
       continue;
     }
-    const pr = D.projectors[n.id];
+    const pr = data.projectors[n.id];
     if (!pr) { out.set(n.id, { u: [0, 0, 0], measured: false }); continue; }
     const u = [0, 0, 0];
     pr.channelIdx.forEach((c, j) => { for (let a = 0; a < 3; a++) u[a] += pr.P[a][j] * v[c][k]; });
@@ -278,36 +279,36 @@ function nodeVectors(k) {
 /** Channel norm over the response channels, per sample, for the current view and quantity. */
 const normCache = {};
 function normCurve() {
-  const key = S.mode + S.qty + S.svd;
+  const key = state.mode + state.qty + state.svd;
   if (normCache[key]) return normCache[key];
-  const v = viewArrays(S.mode, S.qty), out = new Float64Array(NT);
-  for (const c of resp) for (let k = 0; k < NT; k++) out[k] += v[c][k] * v[c][k];
-  for (let k = 0; k < NT; k++) out[k] = Math.sqrt(out[k]);
+  const v = viewArrays(state.mode, state.qty), out = new Float64Array(N_SAMPLES);
+  for (const c of responseChannels) for (let k = 0; k < N_SAMPLES; k++) out[k] += v[c][k] * v[c][k];
+  for (let k = 0; k < N_SAMPLES; k++) out[k] = Math.sqrt(out[k]);
   return (normCache[key] = out);
 }
 /** Largest node displacement over the window: one fixed drawing scale, so the motion is to scale in time. */
 const scaleCache = {};
 function windowMax() {
-  const key = S.mode + S.qty + S.svd;
+  const key = state.mode + state.qty + state.svd;
   if (scaleCache[key] != null) return scaleCache[key];
   let m = 0;
-  const step = Math.max(1, Math.floor(NT / 600));
-  for (let k = 0; k < NT; k += step) for (const [, n] of nodeVectors(k)) m = Math.max(m, Math.hypot(...n.u));
-  for (const e of D.events) for (const [, n] of nodeVectors(e.sample)) m = Math.max(m, Math.hypot(...n.u));
+  const step = Math.max(1, Math.floor(N_SAMPLES / 600));
+  for (let k = 0; k < N_SAMPLES; k += step) for (const [, n] of nodeVectors(k)) m = Math.max(m, Math.hypot(...n.u));
+  for (const e of data.events) for (const [, n] of nodeVectors(e.sample)) m = Math.max(m, Math.hypot(...n.u));
   return (scaleCache[key] = m);
 }
 
 // ---------- formatting ----------
-const unitOf = () => S.qty === "acc" ? D.meta.units : "mm";
+const unitOf = () => state.qty === "acc" ? data.meta.units : "mm";
 function fmtVal(v) {
-  if (S.qty === "acc") return v.toPrecision(3) + " " + D.meta.units;
+  if (state.qty === "acc") return v.toPrecision(3) + " " + data.meta.units;
   const a = Math.abs(v);
   if (a >= 1) return v.toPrecision(3) + " mm";
   if (a >= 1e-3) return (v * 1e3).toPrecision(3) + " µm";
   return (v * 1e6).toPrecision(3) + " nm";
 }
 const fmtT = (t) => t.toFixed(4) + " s";
-document.querySelectorAll(".unit").forEach(e => e.textContent = D.meta.units);
+document.querySelectorAll(".unit").forEach(e => e.textContent = data.meta.units);
 
 // ---------- canvas helpers ----------
 function fitCanvas(cv) {
@@ -330,10 +331,10 @@ function ramp(t) {
 }
 
 // ---------- 3D view ----------
-const cv3 = document.getElementById("view3d");
-const nodeById = new Map(D.nodes.map(n => [n.id, n]));
-const ext = (() => {
-  const xs = D.nodes.map(n => [n.x, n.y, n.z]);
+const canvas3d = document.getElementById("view3d");
+const nodeById = new Map(data.nodes.map(n => [n.id, n]));
+const modelExtent = (() => {
+  const xs = data.nodes.map(n => [n.x, n.y, n.z]);
   const lo = [0, 1, 2].map(a => Math.min(...xs.map(p => p[a])));
   const hi = [0, 1, 2].map(a => Math.max(...xs.map(p => p[a])));
   const c = lo.map((v, a) => (v + hi[a]) / 2);
@@ -341,22 +342,22 @@ const ext = (() => {
   return { c, size };
 })();
 function project(p, w, h) {
-  const x = p[0] - ext.c[0], y = p[1] - ext.c[1], z = p[2] - ext.c[2];
-  const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+  const x = p[0] - modelExtent.c[0], y = p[1] - modelExtent.c[1], z = p[2] - modelExtent.c[2];
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
   const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
   const up = y1 * sp + z * cp, depth = y1 * cp - z * sp;
-  const s = 0.85 * Math.min(w, h) / ext.size * S.zoom;
+  const s = 0.85 * Math.min(w, h) / modelExtent.size * state.zoom;
   return [w / 2 + s * x1, h / 2 - s * up, depth];
 }
 function draw3d() {
-  const vec = nodeVectors(S.k);
+  const vec = nodeVectors(state.sample);
   const big = windowMax();
-  const [ctx, w, h] = fitCanvas(cv3);
+  const [ctx, w, h] = fitCanvas(canvas3d);
   ctx.clearRect(0, 0, w, h);
-  const amp = big > 0 ? 0.12 * ext.size * S.gain / big : 0;
+  const amp = big > 0 ? 0.12 * modelExtent.size * state.gain / big : 0;
   const pos = new Map(), pos0 = new Map();
   let mx = 0, mxAt = null;
-  for (const n of D.nodes) {
+  for (const n of data.nodes) {
     const v = vec.get(n.id);
     v.mag = Math.hypot(...v.u);
     if (v.measured && !(n.base && HAS_CTRL) && v.mag > mx) { mx = v.mag; mxAt = n.id; }
@@ -366,9 +367,9 @@ function draw3d() {
   }
   ctx.strokeStyle = css("--ghost"); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
   ctx.beginPath();
-  for (const [a, b] of D.lines) { const A = pos0.get(a), B = pos0.get(b); if (A && B) { ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); } }
+  for (const [a, b] of data.lines) { const A = pos0.get(a), B = pos0.get(b); if (A && B) { ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); } }
   ctx.stroke(); ctx.setLineDash([]);
-  const segs = D.lines.filter(([a, b]) => pos.has(a) && pos.has(b))
+  const segs = data.lines.filter(([a, b]) => pos.has(a) && pos.has(b))
     .map(([a, b]) => ({ a, b, d: (pos.get(a)[2] + pos.get(b)[2]) / 2 }))
     .sort((p, q) => q.d - p.d);
   ctx.lineCap = "round";
@@ -382,26 +383,26 @@ function draw3d() {
     ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
   }
   const surf = css("--surface-1");
-  for (const n of D.nodes) {
+  for (const n of data.nodes) {
     const P = pos.get(n.id), v = vec.get(n.id);
     const table = n.base && HAS_CTRL;
     ctx.beginPath(); ctx.arc(P[0], P[1], table ? 2.5 : 4, 0, 2 * Math.PI);
     ctx.fillStyle = table ? css("--base") : v.measured ? ramp(big ? v.mag / big : 0) : css("--text-muted");
     ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = surf; ctx.stroke();
-    if (S.labels && !table) {
+    if (state.labels && !table) {
       ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif";
       ctx.fillText(String(n.id), P[0] + 6, P[1] - 6);
     }
   }
   drawTriad(ctx, w, h);
-  document.getElementById("rT").textContent = fmtT(D.t[S.k]);
+  document.getElementById("rT").textContent = fmtT(data.t[state.sample]);
   document.getElementById("rMax").textContent = fmtVal(mx);
   document.getElementById("rMaxAt").textContent = mxAt != null ? "at node " + mxAt : "";
   document.getElementById("rScale").textContent = fmtVal(big);
 }
 function drawTriad(ctx, w, h) {
   const o = [44, h - 40], L = 26;
-  const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
   const axes = [["X", [1, 0, 0]], ["Y", [0, 1, 0]], ["Z", [0, 0, 1]]];
   ctx.font = "11px system-ui, sans-serif"; ctx.lineWidth = 1.5;
   for (const [name, v] of axes) {
@@ -414,55 +415,69 @@ function drawTriad(ctx, w, h) {
 
 // ---------- time plot ----------
 const PAD = { l: 60, r: 12, t: 8, b: 22 };
-const tLo = D.t[0], tHi = D.t[NT - 1] > tLo ? D.t[NT - 1] : tLo + 1;
-const xOf = (t, w) => PAD.l + (t - tLo) / (tHi - tLo) * (w - PAD.l - PAD.r);
-const tOfX = (x, w) => tLo + (x - PAD.l) / (w - PAD.l - PAD.r) * (tHi - tLo);
-function kOfT(t) { let lo = 0, hi = NT - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (D.t[m] < t) lo = m; else hi = m; } return Math.abs(D.t[lo] - t) <= Math.abs(D.t[hi] - t) ? lo : hi; }
+const plotStartS = data.t[0], plotEndS = data.t[N_SAMPLES - 1] > plotStartS ? data.t[N_SAMPLES - 1] : plotStartS + 1;
+const timeToX = (t, w) => PAD.l + (t - plotStartS) / (plotEndS - plotStartS) * (w - PAD.l - PAD.r);
+const xToTime = (x, w) => plotStartS + (x - PAD.l) / (w - PAD.l - PAD.r) * (plotEndS - plotStartS);
+function timeToSample(t) {
+  let lo = 0, hi = N_SAMPLES - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (data.t[m] < t) lo = m; else hi = m; }
+  return Math.abs(data.t[lo] - t) <= Math.abs(data.t[hi] - t) ? lo : hi;
+}
 function niceTicks(lo, hi, n) {
   const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
   const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(+v.toPrecision(12));
   return out;
 }
-let histY = null;
+let histToY = null;
 function drawHist() {
   const cv = document.getElementById("hist");
   const [ctx, w, h] = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
-  const v = viewArrays(S.mode, S.qty), nrm = normCurve();
+  const v = viewArrays(state.mode, state.qty), nrm = normCurve();
   let top = 0;
-  for (let k = 0; k < NT; k++) top = Math.max(top, nrm[k]);
+  for (let k = 0; k < N_SAMPLES; k++) top = Math.max(top, nrm[k]);
   top = top > 0 ? top * 1.05 : 1;
   const bot = -top;
-  histY = (y) => PAD.t + (top - Math.min(Math.max(y, bot), top)) / (top - bot) * (h - PAD.t - PAD.b);
+  histToY = (y) => PAD.t + (top - Math.min(Math.max(y, bot), top)) / (top - bot) * (h - PAD.t - PAD.b);
   ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1; ctx.fillStyle = css("--text-muted"); ctx.font = "11px system-ui, sans-serif";
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (const y of niceTicks(bot, top, 6)) { const py = histY(y); ctx.beginPath(); ctx.moveTo(PAD.l, py); ctx.lineTo(w - PAD.r, py); ctx.stroke(); ctx.fillText(y.toPrecision(3), PAD.l - 6, py); }
+  for (const y of niceTicks(bot, top, 6)) {
+    const py = histToY(y);
+    ctx.beginPath(); ctx.moveTo(PAD.l, py); ctx.lineTo(w - PAD.r, py); ctx.stroke(); ctx.fillText(y.toPrecision(3), PAD.l - 6, py);
+  }
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  for (const t of niceTicks(tLo, tHi, 8)) { const x = xOf(t, w); ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, h - PAD.b); ctx.stroke(); ctx.fillText(String(t), x, h - PAD.b + 4); }
+  for (const t of niceTicks(plotStartS, plotEndS, 8)) {
+    const x = timeToX(t, w);
+    ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, h - PAD.b); ctx.stroke(); ctx.fillText(String(t), x, h - PAD.b + 4);
+  }
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-  const line = (arr) => { ctx.beginPath(); for (let k = 0; k < NT; k++) { const x = xOf(D.t[k], w), y = histY(arr[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); };
+  const line = (arr) => {
+    ctx.beginPath();
+    for (let k = 0; k < N_SAMPLES; k++) { const x = timeToX(data.t[k], w), y = histToY(arr[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+  };
   ctx.lineWidth = 1; ctx.strokeStyle = css("--channel");
-  for (const c of resp) line(v[c]);
-  if (S.selCh >= 0) { ctx.lineWidth = 1.5; ctx.strokeStyle = css("--series-2"); line(v[S.selCh]); }
+  for (const c of responseChannels) line(v[c]);
+  if (state.selectedChannel >= 0) { ctx.lineWidth = 1.5; ctx.strokeStyle = css("--series-2"); line(v[state.selectedChannel]); }
   ctx.lineWidth = 2; ctx.strokeStyle = css("--series-1"); line(nrm);
   ctx.textAlign = "center";
-  D.events.forEach((e, i) => {
-    const x = xOf(D.t[e.sample], w), y = histY(nrm[e.sample]);
+  data.events.forEach((e, i) => {
+    const x = timeToX(data.t[e.sample], w), y = histToY(nrm[e.sample]);
     ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * Math.PI); ctx.fillStyle = css("--series-1"); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
     ctx.fillStyle = css("--text-secondary"); ctx.fillText(String(i + 1), x, y - 8);
   });
   ctx.textAlign = "left";
-  const what = { abs: "Absolute", rel: "Relative to table", el: "Elastic (rigid body removed)" }[S.mode];
-  document.getElementById("histTitle").textContent = `${what} ${S.qty === "acc" ? "acceleration" : "displacement"}, ${unitOf()}, vs. time (s)`;
+  const what = { abs: "Absolute", rel: "Relative to table", el: "Elastic (rigid body removed)" }[state.mode];
+  document.getElementById("histTitle").textContent = `${what} ${state.qty === "acc" ? "acceleration" : "displacement"}, ${unitOf()}, vs. time (s)`;
 }
 let hoverX = null;
 function drawOverlay() {
   const cv = document.getElementById("histOv");
   const [ctx, w, h] = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
-  const xs = xOf(D.t[S.k], w);
+  const xs = timeToX(data.t[state.sample], w);
   ctx.strokeStyle = css("--text-primary"); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(xs, PAD.t); ctx.lineTo(xs, h - PAD.b); ctx.stroke();
   if (hoverX != null && hoverX >= PAD.l && hoverX <= w - PAD.r) {
@@ -475,9 +490,10 @@ function drawOverlay() {
   ov.addEventListener("mousemove", (e) => {
     const r = ov.getBoundingClientRect(); hoverX = e.clientX - r.left;
     if (hoverX < PAD.l || hoverX > r.width - PAD.r) { tip.style.display = "none"; drawOverlay(); return; }
-    const k = kOfT(tOfX(hoverX, r.width));
-    tip.innerHTML = `<b>${fmtT(D.t[k])}</b> · norm ${esc(fmtVal(normCurve()[k]))}` +
-      (S.selCh >= 0 ? ` · ${esc(D.channels[S.selCh].name)} ${esc(fmtVal(viewArrays(S.mode, S.qty)[S.selCh][k]))}` : "");
+    const k = timeToSample(xToTime(hoverX, r.width));
+    tip.innerHTML = `<b>${fmtT(data.t[k])}</b> · norm ${esc(fmtVal(normCurve()[k]))}` +
+      (state.selectedChannel >= 0
+        ? ` · ${esc(data.channels[state.selectedChannel].name)} ${esc(fmtVal(viewArrays(state.mode, state.qty)[state.selectedChannel][k]))}` : "");
     tip.style.display = "block";
     tip.style.left = Math.min(hoverX + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "6px";
     drawOverlay();
@@ -485,8 +501,8 @@ function drawOverlay() {
   ov.addEventListener("mouseleave", () => { hoverX = null; tip.style.display = "none"; drawOverlay(); });
   ov.addEventListener("click", (e) => {
     const r = ov.getBoundingClientRect(), x = e.clientX - r.left;
-    let k = kOfT(tOfX(x, r.width));
-    for (const ev of D.events) if (Math.abs(xOf(D.t[ev.sample], r.width) - x) < 6) k = ev.sample;
+    let k = timeToSample(xToTime(x, r.width));
+    for (const ev of data.events) if (Math.abs(timeToX(data.t[ev.sample], r.width) - x) < 6) k = ev.sample;
     select(k);
   });
 })();
@@ -498,60 +514,62 @@ function dirLabel(d) {
   return d.map(v => v.toFixed(2)).join(" ");
 }
 function updateTable() {
-  const va = viewArrays(S.mode, "acc"), vd = viewArrays(S.mode, "disp");
-  document.getElementById("tbody").innerHTML = D.channels.map((ch, c) =>
-    `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${CTRLS.includes(c) ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
-    `<td>${va[c][S.k].toPrecision(4)}</td><td>${vd[c][S.k].toPrecision(4)}</td></tr>`).join("");
+  const va = viewArrays(state.mode, "acc"), vd = viewArrays(state.mode, "disp");
+  document.getElementById("tbody").innerHTML = data.channels.map((ch, c) =>
+    `<tr data-c="${c}" class="${c === state.selectedChannel ? "sel" : ""}">` +
+    `<td>${esc(ch.name)}${CONTROL_CHANNELS.includes(c) ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
+    `<td>${va[c][state.sample].toPrecision(4)}</td><td>${vd[c][state.sample].toPrecision(4)}</td></tr>`).join("");
 }
 document.getElementById("tbody").addEventListener("click", (e) => {
   const tr = e.target.closest("tr"); if (!tr) return;
   const c = +tr.dataset.c;
-  S.selCh = (S.selCh === c || !resp.includes(c)) ? -1 : c;
-  document.getElementById("keySel").style.display = S.selCh >= 0 ? "" : "none";
-  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.channels[S.selCh].name : "";
+  state.selectedChannel = (state.selectedChannel === c || !responseChannels.includes(c)) ? -1 : c;
+  document.getElementById("keySel").style.display = state.selectedChannel >= 0 ? "" : "none";
+  document.getElementById("keySelName").textContent = state.selectedChannel >= 0 ? data.channels[state.selectedChannel].name : "";
   updateTable(); drawHist();
 });
 function renderEvents() {
   const el = document.getElementById("events");
-  if (!D.events.length) { el.innerHTML = '<div class="hint">No events: the window holds no local maximum of the deflection.</div>'; return; }
-  el.innerHTML = D.events.map((e, i) =>
-    `<button class="peak${e.sample === S.k ? " on" : ""}" data-k="${e.sample}"><span class="n">${i + 1}</span><span class="f">${fmtT(e.t)}</span>` +
+  if (!data.events.length) { el.innerHTML = '<div class="hint">No events: the window holds no local maximum of the deflection.</div>'; return; }
+  el.innerHTML = data.events.map((e, i) =>
+    `<button class="peak${e.sample === state.sample ? " on" : ""}" data-k="${e.sample}">` +
+    `<span class="n">${i + 1}</span><span class="f">${fmtT(e.t)}</span>` +
     `<span class="s">${esc(fmtLenMm(e.normMm))}</span></button>`).join("");
   el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => select(+b.dataset.k)));
 }
 function fmtLenMm(v) { const a = Math.abs(v); return a >= 1 ? v.toPrecision(3) + " mm" : a >= 1e-3 ? (v * 1e3).toPrecision(3) + " µm" : (v * 1e6).toPrecision(3) + " nm"; }
 const slider = document.getElementById("tslider");
-slider.max = String(NT - 1);
-slider.oninput = (e) => { S.playing = false; playBtn.textContent = "Play"; select(+e.target.value); };
+slider.max = String(N_SAMPLES - 1);
+slider.oninput = (e) => { state.playing = false; playBtn.textContent = "Play"; select(+e.target.value); };
 function select(k) {
   if (gifBtn.disabled) return;  // recording a GIF: the shape must not change under it
-  S.k = Math.min(Math.max(k, 0), NT - 1);
-  S.tPlay = D.t[S.k];
-  slider.value = String(S.k);
+  state.sample = Math.min(Math.max(k, 0), N_SAMPLES - 1);
+  state.tPlay = data.t[state.sample];
+  slider.value = String(state.sample);
   renderEvents(); updateTable(); drawOverlay(); draw3d();
 }
 
 // ---------- controls ----------
 function setMode(mode) {
-  S.mode = mode;
+  state.mode = mode;
   document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
   updateTable(); drawHist(); drawOverlay(); draw3d();
 }
 function setQty(q) {
-  S.qty = q;
+  state.qty = q;
   document.querySelectorAll("[data-qty]").forEach(b => b.classList.toggle("on", b.dataset.qty === q));
   drawHist(); drawOverlay(); draw3d();
 }
 /** Switch the SVD noise removal; the events switch with it (they were picked from each state). */
 function setSvd(on) {
-  S.svd = HAS_SVD && on;
-  D.events = EVENTS[S.svd];
-  document.querySelectorAll("[data-svd]").forEach(b => b.classList.toggle("on", (b.dataset.svd === "1") === S.svd));
+  state.svd = HAS_SVD && on;
+  data.events = EVENTS[state.svd];
+  document.querySelectorAll("[data-svd]").forEach(b => b.classList.toggle("on", (b.dataset.svd === "1") === state.svd));
   renderEvents(); updateTable(); drawHist(); drawOverlay(); draw3d();
 }
 document.querySelectorAll("[data-svd]").forEach(b => {
   b.onclick = () => setSvd(b.dataset.svd === "1");
-  b.classList.toggle("on", (b.dataset.svd === "1") === S.svd);
+  b.classList.toggle("on", (b.dataset.svd === "1") === state.svd);
   if (!HAS_SVD) { b.disabled = true; b.title = "No SVD data in this page"; }
 });
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -563,26 +581,30 @@ if (!HAS_CTRL) {
   });
   document.getElementById("viewHint").style.display = "none";
 }
-document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
+document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === state.mode));
 document.getElementById("eventHint").textContent =
-  `Instants of largest ${D.meta.eventView} displacement (channel norm over the response channels), at least ${(D.meta.minSpacingS * 1e3).toPrecision(3)} ms apart.`;
+  `Instants of largest ${data.meta.eventView} displacement (channel norm over the response channels),` +
+  ` at least ${(data.meta.minSpacingS * 1e3).toPrecision(3)} ms apart.`;
 const playBtn = document.getElementById("play");
 function togglePlay() {
-  S.playing = !S.playing;
-  if (S.playing && S.k >= NT - 1) select(0);
-  if (!S.playing) { renderEvents(); updateTable(); }  // playback skips these per frame
-  playBtn.textContent = S.playing ? "Pause" : "Play";
+  state.playing = !state.playing;
+  if (state.playing && state.sample >= N_SAMPLES - 1) select(0);
+  if (!state.playing) { renderEvents(); updateTable(); }  // playback skips these per frame
+  playBtn.textContent = state.playing ? "Pause" : "Play";
 }
 playBtn.onclick = togglePlay;
 const speedTxt = document.getElementById("speedTxt");
-function setRate(v) { S.rate = 10 ** v; speedTxt.textContent = S.rate >= 0.1 ? S.rate.toFixed(2) + "×" : S.rate.toPrecision(2) + "×"; }
+function setRate(v) {
+  state.rate = 10 ** v;
+  speedTxt.textContent = state.rate >= 0.1 ? state.rate.toFixed(2) + "×" : state.rate.toPrecision(2) + "×";
+}
 document.getElementById("speed").oninput = (e) => setRate(+e.target.value);
 setRate(-2);
-document.getElementById("gain").oninput = (e) => { S.gain = +e.target.value; draw3d(); };
-document.getElementById("labels").onchange = (e) => { S.labels = e.target.checked; draw3d(); };
+document.getElementById("gain").oninput = (e) => { state.gain = +e.target.value; draw3d(); };
+document.getElementById("labels").onchange = (e) => { state.labels = e.target.checked; draw3d(); };
 // ---------- camera (shared) ----------
 // Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
-// The camera is S.yaw (azimuth, about Z), S.pitch (elevation) and S.zoom. The presets, dragging,
+// The camera is state.yaw (azimuth, about Z), state.pitch (elevation) and state.zoom. The presets, dragging,
 // the wheel and the typed Az / El / Zoom fields all keep the fields showing the current camera.
 const VIEWS = { iso: [-35, 22], xy: [0, 90], xz: [0, 0], yz: [-90, 0] };
 const DEG = Math.PI / 180;
@@ -591,73 +613,79 @@ const viewAz = document.getElementById("viewAz"), viewEl = document.getElementBy
 function wrapDeg(a) { const w = ((Math.round(a * 10) / 10 % 360) + 360) % 360; return Math.round((w > 180 ? w - 360 : w) * 10) / 10 || 0; }
 /** Show the camera in the fields and light the preset it matches, if any. */
 function syncViewInputs() {
-  const az = wrapDeg(S.yaw / DEG), el = wrapDeg(S.pitch / DEG);
-  viewAz.value = String(az); viewEl.value = String(el); viewZoom.value = String(Math.round(S.zoom * 100));
+  const az = wrapDeg(state.yaw / DEG), el = wrapDeg(state.pitch / DEG);
+  viewAz.value = String(az); viewEl.value = String(el); viewZoom.value = String(Math.round(state.zoom * 100));
   document.querySelectorAll("[data-view]").forEach(b => {
     const [y, p] = VIEWS[b.dataset.view];
-    b.classList.toggle("on", y === az && p === el && Math.round(S.zoom * 100) === 100);
+    b.classList.toggle("on", y === az && p === el && Math.round(state.zoom * 100) === 100);
   });
 }
 /** Set any of azimuth and elevation (degrees) and zoom (factor); null keeps one. Both angles are
  *  rounded to 0.1° and wrapped to (-180°, 180°]; zoom is clamped as the wheel clamps it. */
 function setView(az, el, zoom) {
-  if (az != null) S.yaw = wrapDeg(az) * DEG;
-  if (el != null) S.pitch = wrapDeg(el) * DEG;
-  if (zoom != null) S.zoom = Math.max(0.3, Math.min(5, zoom));
+  if (az != null) state.yaw = wrapDeg(az) * DEG;
+  if (el != null) state.pitch = wrapDeg(el) * DEG;
+  if (zoom != null) state.zoom = Math.max(0.3, Math.min(5, zoom));
   syncViewInputs();
   draw3d();
 }
 /** A typed field applies on change (Enter or leaving it); a blank or invalid entry shows the camera again. */
-function typed(field, apply) {
+function bindViewInput(field, apply) {
   field.onchange = () => {
     const v = parseFloat(field.value);
     if (Number.isFinite(v)) apply(v); else syncViewInputs();
   };
 }
-typed(viewAz, (v) => setView(v, null, null));
-typed(viewEl, (v) => setView(null, v, null));
-typed(viewZoom, (v) => setView(null, null, Math.round(v) / 100));
+bindViewInput(viewAz, (v) => setView(v, null, null));
+bindViewInput(viewEl, (v) => setView(null, v, null));
+bindViewInput(viewZoom, (v) => setView(null, null, Math.round(v) / 100));
 /** "az -35°, el 22°" for captions, so a saved image records its view. */
 const viewTag = () => `az ${viewAz.value}°, el ${viewEl.value}°`;
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(...VIEWS[b.dataset.view], 1));
 let drag = null;
-cv3.addEventListener("pointerdown", (e) => { if (gifBtn.disabled) return; drag = [e.clientX, e.clientY, S.yaw, S.pitch, Math.cos(S.pitch) < 0 ? -1 : 1]; cv3.setPointerCapture(e.pointerId); cv3.classList.add("drag"); });
-cv3.addEventListener("pointermove", (e) => {
+canvas3d.addEventListener("pointerdown", (e) => {
+  if (gifBtn.disabled) return;
+  drag = [e.clientX, e.clientY, state.yaw, state.pitch, Math.cos(state.pitch) < 0 ? -1 : 1];
+  canvas3d.setPointerCapture(e.pointerId); canvas3d.classList.add("drag");
+});
+canvas3d.addEventListener("pointermove", (e) => {
   if (!drag) return;
   // Upside down (|elevation| > 90°) the horizontal drag is reversed, so the model still follows the mouse.
-  S.yaw = drag[2] + drag[4] * (e.clientX - drag[0]) * 0.01;
+  state.yaw = drag[2] + drag[4] * (e.clientX - drag[0]) * 0.01;
   // Elevation goes all the way round (no clamp at the top), wrapped to (-180°, 180°].
   const p = drag[3] + (e.clientY - drag[1]) * 0.01;
-  S.pitch = Math.atan2(Math.sin(p), Math.cos(p));
+  state.pitch = Math.atan2(Math.sin(p), Math.cos(p));
   // Crossing over the top flips the view: re-anchor the horizontal drag there so yaw does not jump.
-  const sgn = Math.cos(S.pitch) < 0 ? -1 : 1;
-  if (sgn !== drag[4]) { drag[0] = e.clientX; drag[2] = S.yaw; drag[4] = sgn; }
+  const sgn = Math.cos(state.pitch) < 0 ? -1 : 1;
+  if (sgn !== drag[4]) { drag[0] = e.clientX; drag[2] = state.yaw; drag[4] = sgn; }
   syncViewInputs();
   draw3d();
 });
-cv3.addEventListener("pointerup", () => { drag = null; cv3.classList.remove("drag"); });
-cv3.addEventListener("wheel", (e) => {
+canvas3d.addEventListener("pointerup", () => { drag = null; canvas3d.classList.remove("drag"); });
+canvas3d.addEventListener("wheel", (e) => {
   e.preventDefault(); if (gifBtn.disabled) return;
-  S.zoom = Math.max(0.3, Math.min(5, S.zoom * Math.exp(-e.deltaY * 0.001))); syncViewInputs(); draw3d();
+  state.zoom = Math.max(0.3, Math.min(5, state.zoom * Math.exp(-e.deltaY * 0.001))); syncViewInputs(); draw3d();
 }, { passive: false });
-cv3.addEventListener("dblclick", () => gifBtn.disabled || setView(...VIEWS.iso, 1));
+canvas3d.addEventListener("dblclick", () => gifBtn.disabled || setView(...VIEWS.iso, 1));
 syncViewInputs();
 // ---------- end camera ----------
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || gifBtn.disabled) return;
-  if (e.key === "ArrowRight") { select(S.k + 1); e.preventDefault(); }
-  else if (e.key === "ArrowLeft") { select(S.k - 1); e.preventDefault(); }
+  if (e.key === "ArrowRight") { select(state.sample + 1); e.preventDefault(); }
+  else if (e.key === "ArrowLeft") { select(state.sample - 1); e.preventDefault(); }
   else if (e.key === " ") { togglePlay(); e.preventDefault(); }
 });
 
 // ---------- meta + loop ----------
-const m = D.meta;
+const pageMeta = data.meta;
 document.getElementById("meta").textContent =
-  `${m.title} · ${HAS_CTRL ? "input along " + ["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)] + (CTRLS.length > 1 ? ` (${CTRLS.length} controls, table = their average)` : "") : "no control: absolute view only"} · ` +
-  `fs ${m.fs} Hz · window ${m.windowS[0]}–${m.windowS[1]} s · high-pass ${m.highpassHz} Hz` +
-  (m.lowpassHz ? ` · low-pass ${m.lowpassHz} Hz` : "") +
-  ` · baseline ${m.baselineS} s` + (HAS_SVD ? ` · SVD keeps ${m.svdRank} of ${m.svdNDirections} directions` : "") +
-  (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.nSamples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
+  `${pageMeta.title} · ${HAS_CTRL ? "input along " + ["X", "Y", "Z"][pageMeta.excitation.findIndex(v => Math.abs(v) > 0.5)] +
+    (CONTROL_CHANNELS.length > 1 ? ` (${CONTROL_CHANNELS.length} controls, table = their average)` : "") : "no control: absolute view only"} · ` +
+  `fs ${pageMeta.fs} Hz · window ${pageMeta.windowS[0]}–${pageMeta.windowS[1]} s · high-pass ${pageMeta.highpassHz} Hz` +
+  (pageMeta.lowpassHz ? ` · low-pass ${pageMeta.lowpassHz} Hz` : "") +
+  ` · baseline ${pageMeta.baselineS} s` + (HAS_SVD ? ` · SVD keeps ${pageMeta.svdRank} of ${pageMeta.svdNDirections} directions` : "") +
+  (pageMeta.step > 1 ? ` · showing 1 in ${pageMeta.step} of ${pageMeta.nSamples} samples (plus the events)` : "") +
+  ` · ${responseChannels.length} response channels`;
 
 // ---------- export (shared) ----------
 // Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
@@ -894,28 +922,29 @@ const MODE_NAME = { abs: "absolute", rel: "relative", el: "elastic" };
 const QTY_NAME = { disp: "displacement", acc: "acceleration" };
 const readoutText = () => [...document.querySelectorAll(".readout > span:not(.legend3d)")]
   .map(e => e.textContent.replace(/\s+/g, " ").trim()).join(" · ");
-const stem = (what) => fileStem([m.title, "t" + D.t[S.k].toFixed(4) + "s", MODE_NAME[S.mode], S.qty, what]);
-const head = () => `${m.title} · ${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}` + (S.svd ? ` · SVD rank ${m.svdRank}` : "");
+const viewFileStem = (what) => fileStem([pageMeta.title, "t" + data.t[state.sample].toFixed(4) + "s", MODE_NAME[state.mode], state.qty, what]);
+const captionHead = () =>
+  `${pageMeta.title} · ${MODE_NAME[state.mode]} ${QTY_NAME[state.qty]}` + (state.svd ? ` · SVD rank ${pageMeta.svdRank}` : "");
 const histLayers = () => [document.getElementById("hist"), document.getElementById("histOv")];
-document.getElementById("png3d").onclick = () => savePng([[cv3]], [`${head()} · ${viewTag()}`, readoutText()], stem("shape"));
+document.getElementById("png3d").onclick = () => savePng([[canvas3d]], [`${captionHead()} · ${viewTag()}`, readoutText()], viewFileStem("shape"));
 document.getElementById("pngHist").onclick = () =>
-  savePng([histLayers()], [head(), document.getElementById("histTitle").textContent], stem("history"));
-document.getElementById("savePage").onclick = () => savePng([[cv3], histLayers()],
-  [`${head()} · ${viewTag()}`, document.getElementById("meta").textContent, readoutText()], stem("page"));
+  savePng([histLayers()], [captionHead(), document.getElementById("histTitle").textContent], viewFileStem("history"));
+document.getElementById("savePage").onclick = () => savePng([[canvas3d], histLayers()],
+  [`${captionHead()} · ${viewTag()}`, document.getElementById("meta").textContent, readoutText()], viewFileStem("page"));
 
 const GIF_MAX_FRAMES = 240;
 const gifFrom = document.getElementById("gifFrom"), gifTo = document.getElementById("gifTo");
 // rounded outward, so the default range keeps the first and last samples
-gifFrom.value = String(Math.floor(D.t[0] * 1e6) / 1e6); gifTo.value = String(Math.ceil(D.t[NT - 1] * 1e6) / 1e6);
+gifFrom.value = String(Math.floor(data.t[0] * 1e6) / 1e6); gifTo.value = String(Math.ceil(data.t[N_SAMPLES - 1] * 1e6) / 1e6);
 /** Displayed samples from t0 to t1 (either order, clipped to the window), every step-th if there
  *  are more than GIF_MAX_FRAMES; at least the one sample nearest the range. */
 function gifSamples(t0, t1) {
-  if (!Number.isFinite(t0)) t0 = D.t[0];
-  if (!Number.isFinite(t1)) t1 = D.t[NT - 1];
+  if (!Number.isFinite(t0)) t0 = data.t[0];
+  if (!Number.isFinite(t1)) t1 = data.t[N_SAMPLES - 1];
   if (t1 < t0) [t0, t1] = [t1, t0];
   const ks = [];
-  for (let k = 0; k < NT; k++) if (D.t[k] >= t0 && D.t[k] <= t1) ks.push(k);
-  if (!ks.length) ks.push(kOfT((t0 + t1) / 2));
+  for (let k = 0; k < N_SAMPLES; k++) if (data.t[k] >= t0 && data.t[k] <= t1) ks.push(k);
+  if (!ks.length) ks.push(timeToSample((t0 + t1) / 2));
   const step = Math.ceil(ks.length / GIF_MAX_FRAMES);
   return { ks: ks.filter((_, i) => i % step === 0), step };
 }
@@ -923,17 +952,17 @@ const gifBtn = document.getElementById("gif");
 gifBtn.onclick = async () => {
   if (gifBtn.disabled) return;
   const { ks, step } = gifSamples(parseFloat(gifFrom.value), parseFloat(gifTo.value));
-  const keep = { playing: S.playing, k: S.k };
+  const keep = { playing: state.playing, sample: state.sample };
   let failed = false;
   const busy = [...document.querySelectorAll("button, input")];
   const was = busy.map(b => b.disabled);
   busy.forEach(b => { b.disabled = true; });
-  S.playing = false;
-  const what = `${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}` + (step > 1 ? ` · 1 in ${step} displayed samples` : "");
-  const name = fileStem([m.title, `t${D.t[ks[0]].toFixed(4)}-${D.t[ks[ks.length - 1]].toFixed(4)}s`, MODE_NAME[S.mode], S.qty]);
+  state.playing = false;
+  const what = `${MODE_NAME[state.mode]} ${QTY_NAME[state.qty]}` + (step > 1 ? ` · 1 in ${step} displayed samples` : "");
+  const name = fileStem([pageMeta.title, `t${data.t[ks[0]].toFixed(4)}-${data.t[ks[ks.length - 1]].toFixed(4)}s`, MODE_NAME[state.mode], state.qty]);
   try {
-    await recordGif(cv3, ks.length, (i) => { S.k = ks[i]; draw3d(); },
-      (i) => `${m.title} · t = ${fmtT(D.t[ks[i]])} · ${viewTag()} · ${what} · scale fixed over the window`,
+    await recordGif(canvas3d, ks.length, (i) => { state.sample = ks[i]; draw3d(); },
+      (i) => `${pageMeta.title} · t = ${fmtT(data.t[ks[i]])} · ${viewTag()} · ${what} · scale fixed over the window`,
       name, (i, n, enc) => { gifBtn.textContent = enc ? "Encoding…" : `GIF ${Math.round(100 * i / n)}%`; });
   } catch (err) {
     console.error(err);
@@ -941,8 +970,8 @@ gifBtn.onclick = async () => {
   } finally {
     busy.forEach((b, i) => { b.disabled = was[i]; });
     gifBtn.textContent = failed ? "GIF failed" : "GIF";
-    S.playing = keep.playing; playBtn.textContent = S.playing ? "Pause" : "Play";
-    select(keep.k);
+    state.playing = keep.playing; playBtn.textContent = state.playing ? "Pause" : "Play";
+    select(keep.sample);
   }
 };
 
@@ -952,15 +981,17 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", red
 let last = performance.now();
 function tick(now) {
   const dt = (now - last) / 1000; last = now;
-  if (S.playing) {
-    S.tPlay += dt * S.rate;
-    if (S.tPlay >= D.t[NT - 1]) { S.playing = false; playBtn.textContent = "Play"; select(NT - 1); return requestAnimationFrame(tick); }
-    const k = kOfT(S.tPlay);
-    if (k !== S.k) { S.k = k; slider.value = String(k); drawOverlay(); draw3d(); }
+  if (state.playing) {
+    state.tPlay += dt * state.rate;
+    if (state.tPlay >= data.t[N_SAMPLES - 1]) {
+      state.playing = false; playBtn.textContent = "Play"; select(N_SAMPLES - 1); return requestAnimationFrame(tick);
+    }
+    const k = timeToSample(state.tPlay);
+    if (k !== state.sample) { state.sample = k; slider.value = String(k); drawOverlay(); draw3d(); }
   }
   requestAnimationFrame(tick);
 }
-select(S.k); redrawAll(); requestAnimationFrame(tick);
+select(state.sample); redrawAll(); requestAnimationFrame(tick);
 </script>
 </body>
 </html>

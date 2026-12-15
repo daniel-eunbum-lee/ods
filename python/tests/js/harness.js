@@ -12,16 +12,18 @@
 //           "drag": [dx, dy] or [[dx, dy], ...] (moves of one drag), "wheel": deltaY, "dblclick": true,
 //           "gifBusy": true}                                                -> camera state after them,
 //                                     in that order (each key optional; gifBusy: as while a GIF
-//                                     records): S.yaw/pitch/zoom, the Az/El/Zoom fields, the lit
+//                                     records): state.yaw/pitch/zoom, the Az/El/Zoom fields, the lit
 //                                     presets, the caption's view tag, and axes: the page's project()
 //                                     of the unit X/Y/Z from the model centre ([right, up, depth])
 //          {"op": "audit", "modes": [...], "qtys": [...]?, "select": [k, ...], "channel": c, "hover": [...], "ids": [...]}
 //                                     -> {missing, text}: shows each mode (and quantity), selects each
 //                                     bin or sample k, clicks channel c in the table, moves the mouse
 //                                     over the middle of each plot overlay in hover, then gives the data keys the page
-//                                     read but the data lacks ("D.meta.x", "D.peaks[].y") and the
-//                                     text and HTML of the elements named in ids. With an audit
-//                                     action the data object is wrapped to record those reads.
+//                                     read but the data lacks ("data.meta.x", "data.peaks[].y"), the view-state members it
+//                                     read while the state did not hold them ("state.x"), and the text and HTML of the
+//                                     elements named in ids. With an audit action the data and state objects are wrapped to
+//                                     record those reads; only the paths the actions drive are seen (the animation tick
+//                                     and key presses are not run).
 // Canvases draw nothing but record which canvases are drawn onto them; a saved PNG is JSON
 // {w, h, layers: [ids drawn, in order]}. getImageData returns pixels that change with every call, so a GIF of
 // n frames has n different frames. Downloads (<a download> clicks) are captured, not written.
@@ -31,7 +33,7 @@ const fs = require("fs");
 if (+process.versions.node.split(".")[0] < 18) throw new Error("node >= 18 is required (Blob), got " + process.versions.node);
 
 const html = fs.readFileSync(process.argv[2], "utf8");
-const data = html.match(/<script id="ods-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
+const dataText = html.match(/<script id="ods-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const actions = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
 
@@ -91,7 +93,7 @@ const viewBtns = ["iso", "xy", "xz", "yz"].map((v) => {
   return e;
 });
 global.document = {
-  getElementById: (id) => id === "ods-data" ? { textContent: data } : getEl(id),
+  getElementById: (id) => id === "ods-data" ? { textContent: dataText } : getEl(id),
   querySelectorAll: (sel) => sel === "button, input" ? Object.values(els) : sel === "[data-view]" ? viewBtns : [],
   querySelector: () => makeEl("q"),
   createElement: () => makeEl(""),
@@ -119,14 +121,26 @@ global.__odsWrap = function wrap(o, path) {
     },
   });
 };
-const PARSE = 'const D = JSON.parse(document.getElementById("ods-data").textContent);';
+const PARSE = 'const data = JSON.parse(document.getElementById("ods-data").textContent);';
+// Reflect.has, like `in`, counts inherited members (toString) and members set to undefined as held.
+// toJSON and then are probed by JSON.stringify and await, not read as state, so they are not recorded.
+global.__odsWatch = (o, path) => new Proxy(o, {
+  get(t, k) {
+    if (typeof k === "string" && k !== "toJSON" && k !== "then" && !Reflect.has(t, k)) missing.add(path + "." + k);
+    return t[k];
+  },
+});
 let pageScript = script;
 if (actions.some((a) => a.op === "audit")) {
-  pageScript = script.replace(PARSE, 'const D = __odsWrap(JSON.parse(document.getElementById("ods-data").textContent), "D");');
+  pageScript = script.replace(PARSE, 'const data = __odsWrap(JSON.parse(document.getElementById("ods-data").textContent), "data");');
   if (pageScript === script) throw new Error("audit: the data line of the page script was not found");
+  // The view state too: a member the script reads while the state does not hold it (a missed rename) is recorded as "state.x".
+  const watched = pageScript.replace(/const state = (\{[\s\S]*?\n\});/, 'const state = __odsWatch($1, "state");');
+  if (watched === pageScript) throw new Error("audit: the state object of the page script was not found");
+  pageScript = watched;
 }
-const api = new Function(pageScript + "\n;return { encodeGif, fileStem, S, D, setMode, select, " +
-  "...(typeof setSvd === \"function\" ? { setSvd, viewArrays, setQty } : {}), viewTag, project, ext };")();
+const api = new Function(pageScript + "\n;return { encodeGif, fileStem, state, data, setMode, select, " +
+  "...(typeof setSvd === \"function\" ? { setSvd, viewArrays, setQty } : {}), viewTag, project, modelExtent };")();
 
 (async () => {
   const out = [];
@@ -153,7 +167,7 @@ const api = new Function(pageScript + "\n;return { encodeGif, fileStem, S, D, se
     } else if (a.op === "view") {
       if (a.svd !== undefined) api.setSvd(a.svd);
       const v = api.viewArrays(a.mode, a.qty);
-      out.push({ svd: api.S.svd, events: api.D.events.map(e => e.sample), arrays: v.map(x => Array.from(x)) });
+      out.push({ svd: api.state.svd, events: api.data.events.map(e => e.sample), arrays: v.map(x => Array.from(x)) });
     } else if (a.op === "camera") {
       getEl("gif").disabled = !!a.gifBusy;
       for (const [id, v] of Object.entries(a.type || {})) { getEl(id).value = String(v); getEl(id).onchange({}); }
@@ -166,11 +180,11 @@ const api = new Function(pageScript + "\n;return { encodeGif, fileStem, S, D, se
       }
       if (a.wheel != null) fire("wheel", { deltaY: a.wheel, preventDefault() {} });
       if (a.dblclick) fire("dblclick", {});
-      const S = api.S;
-      out.push({ yaw: S.yaw, pitch: S.pitch, zoom: S.zoom, az: getEl("viewAz").value, el: getEl("viewEl").value,
+      const state = api.state;
+      out.push({ yaw: state.yaw, pitch: state.pitch, zoom: state.zoom, az: getEl("viewAz").value, el: getEl("viewEl").value,
         zoomField: getEl("viewZoom").value, on: viewBtns.filter((b) => b.classList.contains("on")).map((b) => b.dataset.view),
         tag: api.viewTag(), axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((v) => {
-          const c = api.ext.c, o = api.project(c, 800, 400), q = api.project([c[0] + v[0], c[1] + v[1], c[2] + v[2]], 800, 400);
+          const c = api.modelExtent.c, o = api.project(c, 800, 400), q = api.project([c[0] + v[0], c[1] + v[1], c[2] + v[2]], 800, 400);
           return [q[0] - o[0], o[1] - q[1], q[2] - o[2]];
         }) });
       getEl("gif").disabled = false;
