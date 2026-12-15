@@ -92,5 +92,5 @@ Without `ods` a test engineer would (assumed, typical practice):
 | Both implementations read the same test folders and give the same results on the shared cases | `docs/sqa.md` R9; `CLAUDE.md` cross-language rule |
 | Viewers are single HTML files that load nothing from outside the page (no CDN), with a Content-Security-Policy that allows only their own script | `PLAN.md` phase 3; `docs/sqa.md` R12, R19 |
 | Input folders are untrusted; outputs must be safe to open in a spreadsheet or browser | `docs/data-format.md`; `docs/sqa.md` R12 |
-| Changes reach `main` only by pull request with four required checks: the three Python jobs and `MATLAB tests (MATLAB, ubuntu-latest)` (D-17; blocking once PR #38 merges) | `docs/sqa.md` §3; D-17 |
+| Changes reach `main` only by pull request with four required checks: the three Python jobs and `MATLAB tests (MATLAB, ubuntu-latest)` (D-17; blocking since PR #38) | `docs/sqa.md` §3; D-17 |
 | MIT licence; public repository | `LICENSE`; `CITATION.cff` |

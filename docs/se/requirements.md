@@ -91,7 +91,7 @@ children.
 
 Rules for these statuses:
 
-- **Notes.** A status cell may add a note in parentheses, e.g. "In progress (PR #38)". A cell
+- **Notes.** A status cell may add a note in parentheses, e.g. "In progress (PR #nn)". A cell
   written "Verified (Py); MATLAB <what is missing>" belongs to the category "Verified (Py),
   MATLAB gap": the note says what MATLAB lacks.
 - **MATLAB** counts as verified when the MATLAB suite passes on real MATLAB: the required CI job
@@ -219,7 +219,7 @@ so that the baseline IDs stay stable, and their children separate the clauses.
 
 | ID | Requirement | Parent need(s) | Method | Status | Detailed requirements |
 |---|---|---|---|---|---|
-| SYS-29 | `ods` shall be provided for Python and MATLAB, and each shall be tested on its target platform by checks required before a change reaches `main` | N-10 (D-06, D-17) | T, I | In progress (PR #38) | DSR-PLAT-01, DSR-PLAT-02, DSR-PLAT-03, DSR-PLAT-04 |
+| SYS-29 | `ods` shall be provided for Python and MATLAB, and each shall be tested on its target platform by checks required before a change reaches `main` | N-10 (D-06, D-17) | T, I | Verified | DSR-PLAT-01, DSR-PLAT-02, DSR-PLAT-03, DSR-PLAT-04 |
 | SYS-30 | The Python and MATLAB implementations shall give the same results within stated tolerances and offer the same behaviour, except where a difference is documented | N-10 | T, I | Implemented, unverified | DSR-PLAT-05, DSR-PLAT-06, DSR-PLAT-07, DSR-DOC-06 |
 
 ### 2.15 Provenance of results (PROV)
@@ -458,7 +458,7 @@ all reach Verified.
 |---|---|---|---|---|---|---|---|
 | DSR-PLAT-01 *(new)* | SYS-29 | `ods` shall be provided for two target platforms: Python 3.11 or newer with numpy and scipy, and MATLAB (base product, no toolboxes) | D-06 | I | `python/pyproject.toml` (`requires-python >=3.11`, numpy, scipy); README "Dependencies" (MATLAB base product only); inspected in the Baseline 1 pull request (D-21) | Verified | — |
 | DSR-PLAT-02 *(new)* | SYS-29 | The Python suite shall pass on Python 3.11 and 3.14 on Linux and 3.14 on Windows, as required checks on `main` | D-06; ruleset ([sqa.md](../sqa.md) §3) | T, I | `.github/workflows/tests.yml`; ruleset, inspected in the Baseline 1 pull request (D-21) | Verified | — |
-| DSR-PLAT-03 *(new)* | SYS-29 | The MATLAB suite shall pass on real MATLAB as the required check `MATLAB tests (MATLAB, ubuntu-latest)` on `main` | D-17 (supersedes D-06 in part): required by the ruleset; PR #38 removes `continue-on-error` | T, I | `.github/workflows/matlab.yml` | In progress (PR #38) | — |
+| DSR-PLAT-03 *(new)* | SYS-29 | The MATLAB suite shall pass on real MATLAB as the required check `MATLAB tests (MATLAB, ubuntu-latest)` on `main` | D-17 (supersedes D-06 in part): required by the ruleset; PR #38 removed `continue-on-error` | T, I | `.github/workflows/matlab.yml`; ruleset `Protect main`; job passed as a required check on PR #38 and PR #39 | Verified | — |
 | DSR-PLAT-04 | SYS-29 | The MATLAB code shall run on GNU Octave 7+ in CI as a rough check; no requirement shall depend on Octave behaving as MATLAB does | D-06, D-17; constraint of the check, not a target | I | `.github/workflows/matlab.yml` job `MATLAB tests (Octave, ubuntu-latest)`; inspected in the Baseline 1 pull request (D-21) | Verified | R9 |
 | DSR-PLAT-05 | SYS-30 | Python and MATLAB shall give the same results on every shared case in `testdata/cases/`, within each case's stated tolerance | MOE-3; detects drift between the two | T | `test_shared_case`, `test_cases_are_present`, `test_case_specs_are_well_formed`; `testSharedCases` | Verified | R9 |
 | DSR-PLAT-06 | SYS-30 | Files that must exist twice (the MATLAB copies of the two viewer templates, the Python copy of the licence) shall stay identical to their source | Toolbox self-contained; Python build cannot reach the repo root | T | `test_matlab_viewer_template_matches_python`, `test_matlab_transient_viewer_template_matches_python`, `test_python_license_copy_matches_root` | Verified | R11 |
@@ -521,12 +521,12 @@ Counts: 41 system requirements, 148 detailed requirements.
 
 | Status | SYS | DSR |
 |---|---:|---:|
-| Verified | 13 | 78 |
+| Verified | 14 | 79 |
 | Verified (Py) | 10 | 27 |
 | Verified (Py), MATLAB gap | 1 | 8 |
 | Partly verified | 3 | 6 |
 | Implemented, unverified | 5 | 7 |
-| In progress | 1 | 1 |
+| In progress | 0 | 0 |
 | Not implemented | 8 | 21 |
 
 ### 4.1 Needs with no requirement
@@ -548,7 +548,6 @@ decision (D-03, D-08). Weakly covered:
 | Detailed requirement | Why |
 |---|---|
 | DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-01 to DSR-MNT-07, DSR-MNT-09, DSR-MNT-10, DSR-DOC-07 | Not implemented (21) |
-| DSR-PLAT-03 | Waits for PR #38 to merge (D-17) |
 | DSR-PEAK-04 | 3 Hz rule has no isolating test |
 | DSR-IF-06 | No test for "Channels in time data but not in channels.csv" or "nodes missing from geometry.csv" (grep of both suites) |
 | DSR-FLD-11, DSR-DOC-04 | Need a demonstration (a MIMO example; a new user) |
@@ -643,8 +642,7 @@ The single open-items table for `docs/se/` (it also holds the needs and MOE item
 | TBD-8 | N-C1 | Accept or reject the MIMO candidate need | Maintainer | When the literature survey on issue #33 is complete |
 | TBR-3 | DSR-FLD-10 | Page-size limit (MB), and the number of channels and of candidate references it applies to | Maintainer | Before the D-07 pull request |
 | TBR-8 | DSR-SAFE-02 | Whether MATLAB must refuse links leading outside the folder | Maintainer | Before the D-05 pull request |
-| TBR-9 | DSR-PLAT-03 | Closes when PR #38 merges (the rest was decided by D-17) | Maintainer | When PR #38 merges |
 
-Resolved, IDs not reused: TBR-1 (candidate set, D-11), TBR-2 (peaks re-picked, D-13), TBR-4 (how
+Resolved, IDs not reused: TBR-9 (PR #38 merged, D-17), TBR-1 (candidate set, D-11), TBR-2 (peaks re-picked, D-13), TBR-4 (how
 CSV and HTML record provenance, D-10), TBR-5 (input hash, D-10), TBR-6 (SDOF limit, D-12), TBR-7
 (scope of #35, D-14); MOE-5 (closed by SYS-31, D-04).
