@@ -456,11 +456,11 @@ def test_elevation_goes_all_the_way_round(node, request, page):
 # (one control: no per-bin table scale; field data: no table motion). Any other miss is a key the
 # writer and the page script name differently.
 ABSENT_KEYS = {
-    "spectral": {"D.tableScale"},
+    "spectral": {"data.tableScale"},
     "spectral-multi": set(),
-    "spectral-field": {"D.tableScale"},
+    "spectral-field": {"data.tableScale"},
     "transient": set(),
-    "transient-field": {"D.tableAcc", "D.tableDisp"},
+    "transient-field": {"data.tableAcc", "data.tableDisp"},
 }
 
 
@@ -481,7 +481,8 @@ def audit_pages(tmp_path_factory, spectral_page, transient_page) -> dict[str, Pa
 def test_viewer_reads_only_data_keys_the_writer_emits(node, audit_pages, kind):
     """The export buttons, every view, peak or event, a channel picked in the table and the plot
     tooltip: the page reads no data key its writer does not emit (a key renamed on one side only
-    would read as undefined), and the header, readouts and lists show no undefined or NaN."""
+    would read as undefined) and no view-state member the state does not hold, and the header,
+    readouts and lists show no undefined or NaN."""
     page = audit_pages[kind]
     data = _page_data(page)
     transient = kind.startswith("transient")
