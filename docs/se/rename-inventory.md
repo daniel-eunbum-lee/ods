@@ -105,7 +105,7 @@ Python field / MATLAB field; where the same quantity is an NPZ/MAT key, the key 
 | F-16 | `half_sine(start, width, peak)` | `start_s`, `width_s`, `peak_g` | |
 | F-17 | MATLAB `animateShape`, `animateTransient`, `nodeShapes` argument `mode` | `viewMode` | `mode` and `view` are MATLAB built-ins |
 | F-18 | `animateShape(freq)`; `animateTransient(qty, rate)`; `nodeShapes(k)` | `freqHz`; `quantity`, `playbackRate`; `binIndex` | |
-| F-19 | MATLAB variables `title`, `path`, `text`, `line`, `events`, `beta` | `viewerTitle`, `filePath`, `dirText`, `csvLine`, `eventIdx`, `aspectRatio` (comment: the paper's β). *Proposed amendment (step 4, awaiting the maintainer): `eventList` instead of `eventIdx`, as every such variable holds event structs, not indices* | Built-ins. The option `opts.title` is unchanged |
+| F-19 | MATLAB variables `title`, `path`, `text`, `line`, `events`, `beta` | `viewerTitle`, `filePath`, `dirText`, `csvLine`, `eventIdx`, `aspectRatio` (comment: the paper's β). Amended by D-38: `eventList` instead of `eventIdx`, as every such variable holds event structs, not indices | Built-ins. The option `opts.title` is unchanged |
 | F-20 | `nodeProjectors` struct field `idx` | `channelIdx` | Both fields in 0.7.x |
 | F-21 | Kept: `run`, `ods.process`, `ods.runPipeline`, `simulate`, `npz_bytes`, `write_test(fmt)` (`format` is a Python built-in), `combine_controls(Gxx, controls, gains, scheme)`, `n_baseline`, `positions` | — | |
 
