@@ -60,7 +60,7 @@ matches:
 | `numerical-verification` | Designing or reviewing tests that the numbers are right: oracles, tolerances and their basis, shared cases in `testdata/`, verification evidence for `docs/sqa.md`. For a change to numerical results, also run it as a second reviewer (read-only, prompted as in step 1 above) |
 | `legacy-code-expert` | Changing or refactoring code that has no tests around it: characterization tests first, structure separate from behaviour |
 | `modernization-planner` | Package-level restructuring or porting, e.g. keeping the Python and MATLAB versions at parity, retiring or replacing components |
-| `systems-engineer` | Requirements, interfaces and verification planning, e.g. the traceability table in `docs/sqa.md`, `SQA-PLAN.md`, data-format interfaces |
+| `systems-engineer` | Requirements, interfaces and verification planning, e.g. `docs/se/` (needs, requirements, decisions), the traceability table in `docs/sqa.md`, data-format interfaces |
 
 A specialist spawned as a subagent follows the subagent rule at the top of this file (no further
 agents). Its output is advice: check it against the files before acting on it. The
@@ -76,6 +76,11 @@ reference version.
 - Layout: `python/` (package, `pyproject.toml`, `uv.lock`, tests), `matlab/` (`toolbox/` is what users install, `tests/`), and `testdata/` shared by both. Run `uv` commands from `python/`.
 - Shared language-neutral test cases live in `testdata/cases/` (see `testdata/README.md`).
 - Package manager is `uv` (pinned in CI); keep `python/uv.lock` changes minimal and keep its `revision` line.
-- Quality gates and the SQA approach are described in `docs/sqa.md`; update its traceability table
-  when behaviour changes.
+- Quality gates and the SQA approach are described in `docs/sqa.md`. Needs, ConOps, decisions and
+  requirements (system `SYS-nn`, detailed `DSR-<area>-<nn>`) are in `docs/se/`. When behaviour
+  changes, update `docs/se/requirements.md` (the verification matrix of record; the R1–R19 table in
+  `docs/sqa.md` §4 is frozen) in the same PR. A new need, a change to a system requirement,
+  loosening a verified limit, deleting a detailed requirement, or changing the input format
+  (`docs/data-format.md`) or the output names (`docs/how-to-use.md` §5, §7) needs a decision
+  accepted by the maintainer in `docs/se/decisions.md` (D-20); a reviewer's finding is not that.
 - Text files use LF (`.gitattributes`). Commit messages follow conventional commits.
