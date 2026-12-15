@@ -77,7 +77,9 @@ def run(
         # No table motion is known, so there is no relative or elastic view.
         disp = accel_to_displacement(spectra.T, spectra.f, test.units)
         others = test.others
-        peaks = find_peaks(spectra.f, spectra.T[:, others], spectra.coh[:, others], band, prominence_db, min_coh, power=spectra.Gxx[:, others])
+        peaks = find_peaks(
+            spectra.f, spectra.T[:, others], spectra.coh[:, others], band, prominence_db, min_coh, channel_power=spectra.Gxx[:, others]
+        )
         return Results(test, spectra, None, None, disp, None, None, peaks, band)
 
     # H1 is referenced to what the control reads, (d_ctrl . e) * table acceleration. Rescale so

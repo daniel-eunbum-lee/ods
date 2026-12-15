@@ -36,8 +36,8 @@ from ods.transient import (
     gavish_donoho_omega,
     svd_projector,
     find_events,
-    freq_filter,
-    integrate_and_filter,
+    transient_filter,
+    filter_and_integrate,
     run_transient,
     taper,
 )
@@ -70,16 +70,16 @@ def shock_clean(tmp_path_factory):
 # ---------- filter, taper, integration ----------
 
 
-def test_freq_filter_is_a_zero_phase_band_pass():
+def test_transient_filter_is_a_zero_phase_band_pass():
     fs, nfft = 1000.0, 4096
     f = np.fft.rfftfreq(nfft, 1 / fs)
-    H = freq_filter(nfft, fs, hp=10.0, lp=200.0)
+    H = transient_filter(nfft, fs, highpass_hz=10.0, lowpass_hz=200.0)
     assert H.dtype.kind == "f" and H[0] == 0.0  # real gain: no phase; DC removed
     k_hp, k_lp, k_mid = (int(np.argmin(np.abs(f - v))) for v in (10.0, 200.0, 50.0))
     assert H[k_hp] == pytest.approx(1 / np.sqrt(2), abs=0.01)  # -3 dB at each corner
     assert H[k_lp] == pytest.approx(1 / np.sqrt(2), abs=0.01)
     assert H[k_mid] == pytest.approx(1.0, abs=1e-3)
-    assert np.all(freq_filter(nfft, fs, hp=10.0) <= 1.0)
+    assert np.all(transient_filter(nfft, fs, highpass_hz=10.0) <= 1.0)
 
 
 def test_taper_rises_over_two_percent_at_each_end():
@@ -93,7 +93,7 @@ def test_sine_displacement_amplitude_and_sign():
     fs = 5120.0
     t = np.arange(int(4 * fs)) / fs
     a = np.sin(2 * np.pi * 50 * t)
-    acc, disp = integrate_and_filter(a[:, None], fs, hp=2.0, units="g")
+    acc, disp = filter_and_integrate(a[:, None], fs, highpass_hz=2.0, units="g")
     mid = slice(int(1 * fs), int(3 * fs))
     basis = np.column_stack([np.sin(2 * np.pi * 50 * t[mid]), np.cos(2 * np.pi * 50 * t[mid])])
     (s, c), *_ = np.linalg.lstsq(basis, disp[mid, 0], rcond=None)
@@ -102,7 +102,7 @@ def test_sine_displacement_amplitude_and_sign():
     assert s == pytest.approx(-expected_mm, rel=2e-3)  # x = -a / w^2: in antiphase
     assert abs(c) < 1e-3 * expected_mm
     assert np.max(np.abs(acc[mid, 0] - a[mid])) < 1e-3  # 50 Hz is in the pass band
-    _, disp_si = integrate_and_filter(a[:, None], fs, hp=2.0, units="m/s^2")
+    _, disp_si = filter_and_integrate(a[:, None], fs, highpass_hz=2.0, units="m/s^2")
     assert np.max(np.abs(disp_si[mid] * G0 - disp[mid])) < 1e-9  # g -> m/s^2 conversion only
 
 
@@ -111,8 +111,8 @@ def test_baseline_removes_an_offset_before_integration():
     fs = 2048.0
     t = np.arange(int(2 * fs)) / fs
     pulse = half_sine(t, 0.5, 0.011, 10.0)
-    _, clean = integrate_and_filter(pulse[:, None], fs, hp=2.0, n_baseline=200)
-    _, offset = integrate_and_filter((pulse + 0.3)[:, None], fs, hp=2.0, n_baseline=200)
+    _, clean = filter_and_integrate(pulse[:, None], fs, highpass_hz=2.0, n_baseline=200)
+    _, offset = filter_and_integrate((pulse + 0.3)[:, None], fs, highpass_hz=2.0, n_baseline=200)
     assert np.max(np.abs(offset - clean)) < 1e-9 * np.max(np.abs(clean)) + 1e-12
 
 
@@ -155,7 +155,7 @@ def test_sdof_half_sine_relative_displacement_matches_ode(record_metric):
     data = np.column_stack([base, a_abs])
     for hp, limit in ((0.1, 0.01), (1.0, 0.015)):
         # At hp 0.1 Hz on 1 s the corner is below the bin spacing: this checks the integration itself.
-        _, disp = integrate_and_filter(data, fs, hp=hp, units="g", n_baseline=int(0.05 * fs))
+        _, disp = filter_and_integrate(data, fs, highpass_hz=hp, units="g", n_baseline=int(0.05 * fs))
         rel = disp[:, 1] - disp[:, 0]
         peak_err = abs(np.max(np.abs(rel)) / np.max(np.abs(z_mm)) - 1)
         hist_err = np.max(np.abs(rel - z_mm)) / np.max(np.abs(z_mm))
@@ -505,7 +505,7 @@ def test_svd_projector_finds_the_signal_subspace():
     assert np.allclose(P, P.T) and np.allclose(P @ P, P, atol=1e-12)
     assert np.allclose(P @ basis, basis, atol=1e-3)  # the signal directions are kept
     assert np.allclose(svd_projector(-x)[0], P, atol=1e-12)  # singular-vector signs do not matter
-    P2, _, _, r2, ra2 = svd_projector(x, rank=2)
+    P2, _, _, r2, ra2 = svd_projector(x, svd_rank=2)
     assert (r2, ra2) == (2, 4) and np.trace(P2) == pytest.approx(2.0)
     # Taking the Gram product of the whole array and then the columns is the same as slicing first
     wide = np.hstack([np.ones((x.shape[0], 1)), x])
@@ -528,7 +528,7 @@ def test_svd_projector_ignores_null_directions_and_zero_data():
 @pytest.mark.parametrize("rank", [0, 31, True, 2.0, -1])
 def test_svd_projector_rejects_bad_ranks(rank):
     with pytest.raises(ValueError, match="svd_rank must be an integer from 1 to 30"):
-        svd_projector(_low_rank()[0], rank=rank)
+        svd_projector(_low_rank()[0], svd_rank=rank)
 
 
 def test_svd_projector_rejects_bad_shapes():

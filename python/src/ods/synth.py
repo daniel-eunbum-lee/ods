@@ -38,7 +38,7 @@ AXES = {"X": np.array([1.0, 0.0, 0.0]), "Y": np.array([0.0, 1.0, 0.0]), "Z": np.
 
 
 @dataclass
-class Model:
+class BoxModel:
     """Lumped-mass model. Coordinates in m, masses in kg, stiffness in N/m."""
 
     node_ids: list[int]
@@ -80,7 +80,7 @@ def _assemble_pair(K: np.ndarray, i: int, j: int, ke: np.ndarray) -> None:
     K[b, a] -= ke
 
 
-def build_box_model() -> Model:
+def build_box_model() -> BoxModel:
     """Build the default 9-node box-on-isolators model."""
     box_x_m, box_y_m, box_z_m = 0.30, 0.20, 0.15
     corners = [(0, 0, 0), (box_x_m, 0, 0), (box_x_m, box_y_m, 0), (0, box_y_m, 0)]
@@ -113,7 +113,7 @@ def build_box_model() -> Model:
     base_nodes = {101 + i: coords[i] - np.array([0, 0, isolator_height_m]) for i in range(4)}
     lines = edges + [(5, 9), (6, 9), (7, 9), (8, 9)] + [(101 + i, 1 + i) for i in range(4)]
     lines += [(101, 102), (102, 103), (103, 104), (104, 101)]
-    return Model(node_ids, coords, M, K, lines, base_nodes)
+    return BoxModel(node_ids, coords, M, K, lines, base_nodes)
 
 
 def influence_vector(n_nodes: int, axis: np.ndarray) -> np.ndarray:
@@ -121,7 +121,7 @@ def influence_vector(n_nodes: int, axis: np.ndarray) -> np.ndarray:
     return np.tile(axis, n_nodes)
 
 
-def solve_modes(model: Model, axis: np.ndarray) -> Modes:
+def solve_modes(model: BoxModel, axis: np.ndarray) -> Modes:
     """Undamped eigen-solution with modal damping assigned by frequency band."""
     w2, phi = scipy.linalg.eigh(model.K, model.M)  # phi is mass-normalised
     w2 = np.clip(w2, 0.0, None)
@@ -162,7 +162,7 @@ def navmat_asd(f: np.ndarray) -> np.ndarray:
 
 
 def simulate(
-    model: Model,
+    model: BoxModel,
     axis_name: str = "Z",
     fs: float = 5120.0,
     duration: float = 60.0,
@@ -214,15 +214,15 @@ def simulate(
     }
 
 
-def half_sine(t: np.ndarray, start: float, width: float, peak: float) -> np.ndarray:
-    """Half-sine pulse of ``peak`` amplitude lasting ``width`` s from ``start`` s (zero elsewhere)."""
+def half_sine(t: np.ndarray, start_s: float, width_s: float, peak_g: float) -> np.ndarray:
+    """Half-sine pulse of ``peak_g`` amplitude (g, or the caller's unit) lasting ``width_s`` s from ``start_s`` s (zero elsewhere)."""
     t = np.asarray(t, dtype=float)
-    in_pulse = (t >= start) & (t <= start + width)
-    return np.where(in_pulse, peak * np.sin(np.pi * (t - start) / width), 0.0)
+    in_pulse = (t >= start_s) & (t <= start_s + width_s)
+    return np.where(in_pulse, peak_g * np.sin(np.pi * (t - start_s) / width_s), 0.0)
 
 
 def simulate_shock(
-    model: Model,
+    model: BoxModel,
     axis_name: str = "Z",
     fs: float = 5120.0,
     duration: float = 1.0,
@@ -283,7 +283,7 @@ def simulate_shock(
     }
 
 
-def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None:
+def write_test(out_dir: Path, model: BoxModel, sim: dict, fmt: str = "npz") -> None:
     """Write files in the same layout the pipeline expects for a real test.
 
     ``fmt='csv'`` writes ``time.csv`` (a ``time`` column + one column per channel) as a

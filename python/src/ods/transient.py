@@ -96,19 +96,19 @@ class TransientResults:
         return "elastic" if self.test.has_control else "absolute"
 
 
-def freq_filter(nfft: int, fs: float, hp: float, lp: float | None = None, order: int = FILTER_ORDER) -> np.ndarray:
+def transient_filter(nfft: int, fs: float, highpass_hz: float, lowpass_hz: float | None = None, order: int = FILTER_ORDER) -> np.ndarray:
     """Zero-phase gain H(f) on the rfft grid of ``nfft`` points.
 
-    H = 1/sqrt(1 + (hp/f)^(2n)) * 1/sqrt(1 + (f/lp)^(2n)): the magnitude of an n-th order
-    Butterworth high-pass (and low-pass), applied as a real gain so no channel is delayed.
+    H = 1/sqrt(1 + (hp/f)^(2n)) * 1/sqrt(1 + (f/lp)^(2n)), with hp = ``highpass_hz`` and lp = ``lowpass_hz``:
+    the magnitude of an n-th order Butterworth high-pass (and low-pass), applied as a real gain so no channel is delayed.
     H(0) = 0, so the mean is removed and the 1/omega^2 integration never divides by zero.
     """
     f = np.fft.rfftfreq(nfft, 1.0 / fs)
     H = np.zeros_like(f)
     positive_bins = f > 0
-    H[positive_bins] = 1.0 / np.sqrt(1.0 + (hp / f[positive_bins]) ** (2 * order))
-    if lp is not None:
-        H = H / np.sqrt(1.0 + (f / lp) ** (2 * order))
+    H[positive_bins] = 1.0 / np.sqrt(1.0 + (highpass_hz / f[positive_bins]) ** (2 * order))
+    if lowpass_hz is not None:
+        H = H / np.sqrt(1.0 + (f / lowpass_hz) ** (2 * order))
     return H
 
 
@@ -123,27 +123,27 @@ def taper(n: int, fraction: float = TAPER_FRACTION) -> np.ndarray:
     return weights
 
 
-def integrate_and_filter(
-    x: np.ndarray, fs: float, hp: float, lp: float | None = None, units: str = "g", n_baseline: int = 0
+def filter_and_integrate(
+    accel: np.ndarray, fs: float, highpass_hz: float, lowpass_hz: float | None = None, units: str = "g", n_baseline: int = 0
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Filtered acceleration (input units) and displacement (mm) of (N, k) acceleration ``x``.
+    """Filtered acceleration (input units) and displacement (mm) of (N, k) acceleration ``accel``.
 
     ``n_baseline`` > 0 subtracts each column's mean over its first ``n_baseline`` samples.
     Channels are processed in batches to bound the padded work arrays.
     """
-    x = np.asarray(x, dtype=float)
-    n_samples = x.shape[0]
+    accel = np.asarray(accel, dtype=float)
+    n_samples = accel.shape[0]
     nfft = int(2 ** np.ceil(np.log2(2 * n_samples)))
-    H = freq_filter(nfft, fs, hp, lp)
+    H = transient_filter(nfft, fs, highpass_hz, lowpass_hz)
     omega = 2 * np.pi * np.fft.rfftfreq(nfft, 1.0 / fs)
     to_si = G0 if units.lower() == "g" else 1.0
     with np.errstate(divide="ignore"):
         accel_to_mm = np.where(omega > 0, -to_si * 1e3 / omega**2, 0.0)  # a -> x in mm, as shapes.accel_to_displacement
     taper_weights = taper(n_samples)[:, None]
-    acc = np.empty_like(x)
-    disp = np.empty_like(x)
-    for first_column in range(0, x.shape[1], _CHANNEL_CHUNK):
-        block = x[:, first_column : first_column + _CHANNEL_CHUNK]
+    acc = np.empty_like(accel)
+    disp = np.empty_like(accel)
+    for first_column in range(0, accel.shape[1], _CHANNEL_CHUNK):
+        block = accel[:, first_column : first_column + _CHANNEL_CHUNK]
         if n_baseline > 0:
             block = block - block[:n_baseline].mean(axis=0)
         X = np.fft.rfft(block * taper_weights, n=nfft, axis=0) * H[:, None]
@@ -163,16 +163,18 @@ def gavish_donoho_omega(beta: float) -> float:
 
 
 def svd_projector(
-    x: np.ndarray, rank: int | None = None, columns: np.ndarray | None = None
+    x: np.ndarray, svd_rank: int | None = None, columns: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray, int, int, int]:
     """Spatial projector P (nc x nc) onto the dominant right singular vectors of ``x[:, columns]`` (N, nc).
 
-    Returns (P, s, dirs, rank, rank_auto). ``dirs`` counts the non-null directions (s > 1e-6 s_1:
-    rigid-body removal leaves nc - 6). The automatic rank keeps s_i > omega(beta) median(s_1..s_dirs)
-    with beta = dirs / N (``gavish_donoho_omega``): uncorrelated sensor noise spreads evenly over all
-    directions and forms the median, the structure's motion stands above it. ``rank`` overrides it
-    (1 <= rank <= dirs). P = V_r V_r^T is symmetric and idempotent; its sign is fixed whatever signs
-    the SVD returns for the singular vectors.
+    Returns (P, singular_values, n_directions, rank_used, rank_auto). ``n_directions`` counts the
+    non-null directions (s > 1e-6 s_1, s = ``singular_values``: rigid-body removal leaves nc - 6). The
+    automatic rank keeps s_i > omega(beta) median(s_1..s_n) with n = ``n_directions`` and beta = n / N
+    (``gavish_donoho_omega``): uncorrelated sensor noise spreads evenly over all directions and forms
+    the median, the structure's motion stands above it. ``svd_rank`` overrides it (1 <= svd_rank <= n);
+    ``rank_used`` is the rank applied.
+    P = V_r V_r^T is symmetric and idempotent; its sign is fixed whatever signs the SVD returns for the
+    singular vectors.
 
     Only V and s are needed, so they come from the eigen-decomposition of the small Gram matrix
     x^T x (V its eigenvectors, s^2 its eigenvalues) rather than a full SVD, which also builds the
@@ -188,22 +190,22 @@ def svd_projector(
     if columns is not None:
         gram = gram[np.ix_(columns, columns)]
     eigvals, eigvecs = np.linalg.eigh((gram + gram.T) / 2)  # ascending
-    s = np.sqrt(np.clip(eigvals[::-1], 0.0, None))
+    singular_values = np.sqrt(np.clip(eigvals[::-1], 0.0, None))
     vt = eigvecs[:, ::-1].T
-    dirs = int(np.sum(s > SVD_NULL_RTOL * s[0])) if s[0] > 0 else 0
-    if dirs == 0:
+    n_directions = int(np.sum(singular_values > SVD_NULL_RTOL * singular_values[0])) if singular_values[0] > 0 else 0
+    if n_directions == 0:
         rank_auto = 0
     else:
-        tau = gavish_donoho_omega(dirs / max(x.shape[0], dirs)) * float(np.median(s[:dirs]))
-        rank_auto = int(np.sum(s[:dirs] > tau))
-    if rank is None:
+        tau = gavish_donoho_omega(n_directions / max(x.shape[0], n_directions)) * float(np.median(singular_values[:n_directions]))
+        rank_auto = int(np.sum(singular_values[:n_directions] > tau))
+    if svd_rank is None:
         rank_used = rank_auto
-    elif not (isinstance(rank, (int, np.integer)) and not isinstance(rank, bool) and 1 <= rank <= dirs):
-        raise ValueError(f"svd_rank must be an integer from 1 to {dirs} (the non-null directions of the data), got {rank!r}")
+    elif not (isinstance(svd_rank, (int, np.integer)) and not isinstance(svd_rank, bool) and 1 <= svd_rank <= n_directions):
+        raise ValueError(f"svd_rank must be an integer from 1 to {n_directions} (the non-null directions of the data), got {svd_rank!r}")
     else:
-        rank_used = int(rank)
+        rank_used = int(svd_rank)
     kept = vt[:rank_used].T  # the dominant right singular vectors, as columns
-    return kept @ kept.T, s, dirs, rank_used, rank_auto
+    return kept @ kept.T, singular_values, n_directions, rank_used, rank_auto
 
 
 def _subtract_noise(a: np.ndarray, resp: np.ndarray, noise: np.ndarray) -> None:
@@ -219,15 +221,15 @@ def _subtract_noise(a: np.ndarray, resp: np.ndarray, noise: np.ndarray) -> None:
         block -= block @ noise_full
 
 
-def find_events(norm: np.ndarray, n_events: int, min_sep: int) -> list[int]:
-    """Indices of the ``n_events`` largest local maxima of ``norm``, at least ``min_sep`` apart.
+def find_events(norm_mm: np.ndarray, n_events: int, min_spacing_samples: int) -> list[int]:
+    """Indices of the ``n_events`` largest local maxima of ``norm_mm``, at least ``min_spacing_samples`` apart.
 
     A local maximum is > its left neighbour and >= its right one (a plateau counts once, at its
     start). Candidates are taken largest first (ties: earlier first) and a candidate closer than
-    ``min_sep`` samples to one already kept is skipped. Written out rather than using
+    ``min_spacing_samples`` samples to one already kept is skipped. Written out rather than using
     scipy.signal.find_peaks so the MATLAB port (no Signal Toolbox) gives the same answer.
     """
-    values = np.asarray(norm, dtype=float)
+    values = np.asarray(norm_mm, dtype=float)
     if values.size < 3 or n_events < 1:
         return []
     interior = np.arange(1, values.size - 1)
@@ -235,7 +237,7 @@ def find_events(norm: np.ndarray, n_events: int, min_sep: int) -> list[int]:
     by_height = candidates[np.argsort(-values[candidates], kind="stable")]
     kept: list[int] = []
     for candidate in by_height:
-        if all(abs(int(candidate) - j) >= min_sep for j in kept):
+        if all(abs(int(candidate) - j) >= min_spacing_samples for j in kept):
             kept.append(int(candidate))
             if len(kept) == n_events:
                 break
@@ -317,7 +319,7 @@ def run_transient(
     check_reference_signals(test)
     gains = control_gains(test) if test.has_control else None
 
-    acc, disp = integrate_and_filter(test.data[start_sample:end_sample], fs, hp, lp, test.units, n_baseline_samples)
+    acc, disp = filter_and_integrate(test.data[start_sample:end_sample], fs, hp, lp, test.units, n_baseline_samples)
     t = (start_sample + np.arange(n_samples)) / fs
     resp = test.responses
     min_spacing_samples = int(np.floor(min_spacing * fs + 0.5))
@@ -395,8 +397,8 @@ def _svd_noise_matrix(
     fields of ``TransientResults``. ``view_projector`` is the projector of the view the events come
     from: R (rigid body removed) with a control, I without. ``cleaning_applied``: the cleaning is
     applied (with svd off the matrix only serves the viewer's switch, so its caveats are not printed)."""
-    P, s, n_directions, rank, rank_auto = svd_projector(x, svd_rank, columns=resp)
-    if svd_rank is None and n_directions > 0 and rank == 0:
+    P, singular_values, n_directions, rank_used, rank_auto = svd_projector(x, svd_rank, columns=resp)
+    if svd_rank is None and n_directions > 0 and rank_used == 0:
         # Nothing stands above the noise (or the event is too weak): P = 0 would wipe out all the
         # elastic motion and leave events picked from rounding residue. Keep every direction.
         if cleaning_applied:
@@ -406,14 +408,14 @@ def _svd_noise_matrix(
                 stacklevel=3,
             )
         P = view_projector.copy()
-        rank = n_directions  # reports the data's directions; N = 0 either way
+        rank_used = n_directions  # reports the data's directions; N = 0 either way
     elif cleaning_applied and svd_rank is None and 0 < n_directions < SVD_MIN_DIRECTIONS:
         warnings.warn(
             f"Only {n_directions} independent channel directions: the automatic SVD rank needs most of them to hold "
             "noise only and may be unreliable; set svd_rank (--svd-rank) or turn the SVD off (--no-svd)",
             stacklevel=3,
         )
-    return view_projector - P, dict(svd_rank=rank, svd_rank_auto=rank_auto, svd_dirs=n_directions, svd_s=s)
+    return view_projector - P, dict(svd_rank=rank_used, svd_rank_auto=rank_auto, svd_dirs=n_directions, svd_s=singular_values)
 
 
 def _pick_events(disp_event_view: np.ndarray, resp: np.ndarray, t: np.ndarray, n_events: int, min_spacing_samples: int) -> list[Event]:
@@ -425,7 +427,7 @@ def _pick_events(disp_event_view: np.ndarray, resp: np.ndarray, t: np.ndarray, n
     return events
 
 
-def display_indices(n: int, events: list[Event], max_points: int) -> np.ndarray:
+def transient_display_indices(n: int, events: list[Event], max_points: int) -> np.ndarray:
     """Every k-th sample (k = ceil(n / max_points)) plus the event samples, sorted.
 
     For display and the CSV only: no anti-alias filter, so it shows the samples, not a resampling.
@@ -507,7 +509,7 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
                          + ",".join(f"{value:.6g}" for value in vals) + "\n")
     written.append(out_path)
 
-    display_samples = display_indices(res.t.size, all_events(res), max_points)
+    display_samples = transient_display_indices(res.t.size, all_events(res), max_points)
     disp_event_view = res.disp_el if test.has_control else res.disp
     out_path = out_dir / "transient_time_histories.csv"
     resp = test.responses

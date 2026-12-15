@@ -24,12 +24,14 @@ def nfft_for_resolution(fs: float, df: float) -> int:
     return int(2 ** np.ceil(np.log2(fs / df)))
 
 
-def compute_spectra(data: np.ndarray, control: int, fs: float, nfft: int, overlap: float = 0.5) -> Spectra:
+def compute_spectra(data: np.ndarray, reference: int, fs: float, nfft: int, overlap: float = 0.5) -> Spectra:
     """H1 = G_bx / G_bb with a Hann window.
 
     H1 is unbiased by noise on the response channels (it averages out of G_bx) but
     biased low by noise on the control channel; with a clean control accel that bias
     is negligible. Coherence flags bins where either noise or nonlinearity matters.
+    ``reference`` is the 0-based column of the input channel b: the phase-reference control
+    for a shaker test, the reference sensor for field data.
     """
     if not 0 <= overlap < 1:
         raise ValueError("overlap must be in [0, 1)")
@@ -37,13 +39,13 @@ def compute_spectra(data: np.ndarray, control: int, fs: float, nfft: int, overla
     if n_samples < nfft:
         raise ValueError(f"Record ({n_samples} samples) shorter than nfft ({nfft}); lower the resolution")
     x = np.asarray(data, dtype=float).T  # (nch, N)
-    b = x[control][None, :]
+    b = x[reference][None, :]
     welch_kwargs = dict(fs=fs, window="hann", nperseg=nfft, noverlap=int(nfft * overlap), detrend="constant", axis=-1)
 
     # scipy's csd(x, y) = E[conj(X) Y], so csd(b, x) is G_bx as needed for H1.
     f, Gbx = scipy.signal.csd(b, x, **welch_kwargs)  # broadcasts b against every channel
     _, Gxx = scipy.signal.welch(x, **welch_kwargs)
-    Gbb = Gxx[control]
+    Gbb = Gxx[reference]
 
     with np.errstate(divide="ignore", invalid="ignore"):
         T = Gbx / Gbb
