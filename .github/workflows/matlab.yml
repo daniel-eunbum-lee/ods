@@ -1,10 +1,12 @@
 name: matlab
 
 # The MATLAB port is tested with the same shared cases (testdata/) as the Python version.
-# - Octave: free, always available; a regression gate for the MATLAB code.
-# - MATLAB: real MATLAB through MathWorks' action (public repositories). Not blocking: if
-#   MATLAB cannot be set up (licensing, outage) the run is not failed by it.
-# Neither job is a required status check on `main` unless the ruleset is changed to require it.
+# - Octave: free, always available; a rough check of the MATLAB code that also runs locally in
+#   the dev container. GNU Octave is not a target platform.
+# - MATLAB: real MATLAB through MathWorks' action (free for public repositories). Blocking: its
+#   job name is a required status check on `main`, so do not rename it. If MATLAB cannot be set
+#   up (licensing, outage), re-run the job; merging waits until it passes. The check name is the
+#   job's `name:` below, not the job id. For a long outage see docs/sqa.md section 6.
 
 on:
   push:
@@ -54,7 +56,6 @@ jobs:
     name: MATLAB tests (MATLAB, ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true # see the header comment
     permissions:
       contents: write # only to update the `badges` branch, and only on pushes to main (see the last step)
     steps:
@@ -78,11 +79,6 @@ jobs:
           path: ${{ runner.temp }}/ods-matlab
           retention-days: 90
           if-no-files-found: error
-
-      # continue-on-error hides a failure from the PR checks, so say it where people look.
-      - name: Report a MATLAB failure
-        if: failure()
-        run: echo "::warning title=MATLAB tests failed::The MATLAB job failed; it is not a required check. See this job's log." && echo "MATLAB tests FAILED (non-blocking job); see the log of this job." >> "$GITHUB_STEP_SUMMARY"
 
       # Coverage badge for the README: only from the default branch, never from a pull request.
       - name: Publish MATLAB coverage badge

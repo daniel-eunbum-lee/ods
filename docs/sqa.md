@@ -47,13 +47,14 @@ ODS_EVIDENCE_DIR=evidence uv run pytest -ra --junitxml=evidence/junit.xml --cov
 ## 3. Change control
 
 - Changes reach `main` only through a pull request. The repository ruleset also requires the three
-  `Python ...` checks to pass, and forbids force-push and deletion of `main`.
+  `Python ...` checks and `MATLAB tests (MATLAB, ubuntu-latest)` to pass, and forbids force-push
+  and deletion of `main`.
   **The CI job names are part of that rule: renaming them breaks it.**
 - Dependencies are pinned in `uv.lock`; CI runs `uv sync --locked` with a pinned uv version, and
   GitHub Actions are pinned to commit SHAs.
 - `.gitattributes` fixes text files to LF so results and hashes do not depend on the checkout OS.
 - Code follows `CODING_STANDARDS.md`, with the Python and MATLAB binding in `CLAUDE.md`. CI
-  enforces only passing tests (Python, and MATLAB on Octave) and the gates below; the rest of the
+  enforces only passing tests (Python, and MATLAB on real MATLAB; the Octave run is advisory) and the gates below; the rest of the
   standards is checked in review.
 - Quality gates in CI: `ruff check` (bug-finding rules, `pyproject.toml`) and a coverage floor
   (`fail_under`, currently 90 % against a measured 96.5 %).
@@ -95,7 +96,7 @@ was wrong and what results it could have affected (for example PR #13, a control
 ## 6. Known gaps
 
 - No validation against real measured data (section 1).
-- The MATLAB suite runs in CI on GNU Octave (a different implementation of the language) and on real MATLAB (the latest release; R2026b at first run, including `buildtool test`) in a non-blocking job, because its set-up depends on MathWorks' action and licensing. Neither CI job is a required check on `main` unless the ruleset is changed. The analytic cantilever benchmark is Python-only: it needs a 60 s noise record (~22 MB) that is generated, not stored.
+- The MATLAB suite runs in CI on GNU Octave (a different implementation of the language) and on real MATLAB (the latest release; R2026b at first run, including `buildtool test`) in a required job. That job depends on MathWorks' action and on free licensing for public repositories: it adds about 2 minutes to every pull request (about 1.5 min measured on `main`), an outage blocks merging until a re-run passes, and making the repository private would need a MATLAB licence token. If an outage lasts long enough to hold up a needed change (for example a security update), the maintainer may take the check out of the ruleset for that time, say so in the pull request, and put it back afterwards. The Octave job is a rough check of the MATLAB code (Octave is not a target platform) and is not a required check. The analytic cantilever benchmark is Python-only: it needs a 60 s noise record (~22 MB) that is generated, not stored.
 - MATLAB results (JUnit, coverage; for Octave only the log) are uploaded as separate CI artifacts (`matlab-report`, `matlab-octave-report`, 90 days) but are not part of the release evidence bundle, because `release-evidence.yml` reuses only `tests.yml`. The same reports can be produced on any machine with `run_all_tests` (see `matlab/README.md`).
 - `ruff format` is not enforced (it would reformat 5 files), and `zip()` without `strict=` is
   allowed (8 places): both are left for separate changes.
