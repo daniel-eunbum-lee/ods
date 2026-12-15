@@ -26,7 +26,7 @@ SRC = ROOT / "data" / "parity"
 OUT = ROOT / "data" / "parity-field"
 REFERENCE = "N5Z"
 SPEC = json.loads((ROOT / "cases" / "parity-box-field.json").read_text())
-OPTS = dict(df=SPEC["options"]["df"], band=tuple(SPEC["options"]["band"]))
+OPTS = dict(df=SPEC["options"]["df"], band_hz=tuple(SPEC["options"]["band"]))
 
 
 def main() -> None:
@@ -61,13 +61,13 @@ def main() -> None:
         "coh": sp.coh,
         "Gbb": sp.Gbb,
         "Gxx": sp.Gxx,
-        "disp": res.disp,
+        "disp": res.disp_mm_per_unit,
         "nfft": sp.nfft,
         "n_avg": sp.n_avg,
-        "peak_index": np.array([p.index + 1 for p in res.peaks], dtype=float),  # 1-based
+        "peak_index": np.array([p.bin_index + 1 for p in res.peaks], dtype=float),  # 1-based
         "peak_f": np.array([p.f for p in res.peaks]),
         "peak_mpc": np.array([p.mpc for p in res.peaks]),
-        "peak_coh": np.array([p.coh for p in res.peaks]),
+        "peak_coh": np.array([p.coh_weighted for p in res.peaks]),
     }
     scipy.io.savemat(OUT / "expected.mat", expected, do_compression=True)
     print(f"wrote {OUT} ({len(res.peaks)} peaks: {', '.join(f'{p.f:.1f}' for p in res.peaks)} Hz)")

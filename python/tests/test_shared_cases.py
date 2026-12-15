@@ -37,18 +37,18 @@ def _actuals(res) -> dict[str, np.ndarray]:
         "Gbb": sp.Gbb,
         "Gxx": sp.Gxx,
         "T_rel": res.T_rel,
-        "T_el": res.T_el,
-        "disp": res.disp,
-        "disp_el": res.disp_el,
-        "rigid_R": res.rigid_R,
-        "Gctrl": res.G_ctrl,
-        "ctrl_scale": res.ctrl_scale,
+        "T_el": res.T_elastic,
+        "disp": res.disp_mm_per_unit,
+        "disp_el": res.disp_elastic_mm_per_unit,
+        "rigid_R": res.rigid_projector,
+        "Gctrl": res.control_asd,
+        "ctrl_scale": res.control_scale,
         "nfft": sp.nfft,
         "n_avg": sp.n_avg,
-        "peak_index": np.array([p.index + 1 for p in res.peaks], dtype=float),
+        "peak_index": np.array([p.bin_index + 1 for p in res.peaks], dtype=float),
         "peak_f": np.array([p.f for p in res.peaks]),
         "peak_mpc": np.array([p.mpc for p in res.peaks]),
-        "peak_coh": np.array([p.coh for p in res.peaks]),
+        "peak_coh": np.array([p.coh_weighted for p in res.peaks]),
     }
 
 
@@ -56,17 +56,17 @@ def _transient_actuals(res) -> dict[str, np.ndarray]:
     """The quantities a "pipeline": "transient" case may check. Event indices are 1-based."""
     return {
         "tr_t": res.t,
-        "tr_disp": res.disp,
-        "tr_acc_el": res.acc_el,
-        "tr_disp_el": res.disp_el,
-        "tr_table_disp": res.table_disp,
-        "tr_event_index": np.array([e.index + 1 for e in res.events], dtype=float),
+        "tr_disp": res.disp_mm,
+        "tr_acc_el": res.acc_elastic,
+        "tr_disp_el": res.disp_elastic_mm,
+        "tr_table_disp": res.table_disp_mm,
+        "tr_event_index": np.array([e.sample_index + 1 for e in res.events], dtype=float),
         "tr_event_t": np.array([e.t for e in res.events]),
-        "tr_disp_raw": res.disp_raw if res.svd else res.disp,
-        "tr_event_index_raw": np.array([e.index + 1 for e in res.events_raw], dtype=float),
+        "tr_disp_raw": res.disp_raw_mm if res.svd_applied else res.disp_mm,
+        "tr_event_index_raw": np.array([e.sample_index + 1 for e in res.events_raw], dtype=float),
         "tr_svd_rank": float(res.svd_rank),
-        "tr_svd_dirs": float(res.svd_dirs),
-        "tr_svd_s": res.svd_s,
+        "tr_svd_dirs": float(res.svd_n_directions),
+        "tr_svd_s": res.svd_singular_values,
         "tr_svd_noise": res.svd_noise,
     }
 
@@ -76,10 +76,10 @@ def _run_case(spec: dict) -> dict[str, np.ndarray]:
     opts = spec["options"]
     test = load_test(TESTDATA / spec["input"])
     if spec.get("pipeline", "spectral") == "transient":
-        res = run_transient(test, t0=opts["t0"], t1=opts["t1"], hp=opts["hp"], n_events=opts["n_events"], min_spacing=opts["min_spacing"],
-                            svd=opts.get("svd", True), svd_rank=opts.get("svd_rank"))
+        res = run_transient(test, start_s=opts["t0"], end_s=opts["t1"], highpass_hz=opts["hp"], n_events=opts["n_events"],
+                            min_spacing_s=opts["min_spacing"], svd=opts.get("svd", True), svd_rank=opts.get("svd_rank"))
         return _transient_actuals(res)
-    return _actuals(run(test, df=float(opts["df"]), band=tuple(opts["band"])))
+    return _actuals(run(test, df=float(opts["df"]), band_hz=tuple(opts["band"])))
 
 
 def assert_close(actual, expected, check: dict) -> None:

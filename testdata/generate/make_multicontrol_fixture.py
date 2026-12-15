@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "data" / "parity"
 OUT = ROOT / "data" / "parity-multi"
 SPEC = json.loads((ROOT / "cases" / "parity-box-multi.json").read_text())
-OPTS = dict(df=SPEC["options"]["df"], band=tuple(SPEC["options"]["band"]))
+OPTS = dict(df=SPEC["options"]["df"], band_hz=tuple(SPEC["options"]["band"]))
 F_FIXTURE, Q_FIXTURE = 180.0, 8.0
 
 
@@ -85,25 +85,25 @@ def main() -> None:
         "coh": sp.coh,
         "Gbb": sp.Gbb,
         "Gxx": sp.Gxx,
-        "Gctrl": res.G_ctrl,
-        "ctrl_scale": res.ctrl_scale,
+        "Gctrl": res.control_asd,
+        "ctrl_scale": res.control_scale,
         "T_rel": res.T_rel,
-        "T_el": res.T_el,
-        "disp": res.disp,
-        "disp_el": res.disp_el,
-        "rigid_R": res.rigid_R,
+        "T_el": res.T_elastic,
+        "disp": res.disp_mm_per_unit,
+        "disp_el": res.disp_elastic_mm_per_unit,
+        "rigid_R": res.rigid_projector,
         "nfft": sp.nfft,
         "n_avg": sp.n_avg,
-        "peak_index": np.array([p.index + 1 for p in res.peaks], dtype=float),  # 1-based
+        "peak_index": np.array([p.bin_index + 1 for p in res.peaks], dtype=float),  # 1-based
         "peak_f": np.array([p.f for p in res.peaks]),
         "peak_mpc": np.array([p.mpc for p in res.peaks]),
-        "peak_coh": np.array([p.coh for p in res.peaks]),
+        "peak_coh": np.array([p.coh_weighted for p in res.peaks]),
     }
     scipy.io.savemat(OUT / "expected.mat", expected, do_compression=True)
     k = int(np.argmin(np.abs(sp.f - F_FIXTURE)))
     print(
         f"wrote {OUT} ({len(res.peaks)} peaks: {', '.join(f'{p.f:.1f}' for p in res.peaks)} Hz; "
-        f"scale at {sp.f[k]:.0f} Hz = {res.ctrl_scale[k]:.3f}, min {res.ctrl_scale[1:].min():.3f})"
+        f"scale at {sp.f[k]:.0f} Hz = {res.control_scale[k]:.3f}, min {res.control_scale[1:].min():.3f})"
     )
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from . import G0
-from .pipeline import Results
+from .pipeline import SpectralResults
 from .shapes import node_projectors
 
 _TEMPLATE = Path(__file__).with_name("viewer_template.html")
@@ -47,17 +47,17 @@ def embed_json(data: dict) -> str:
     return text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Path:
+def build_viewer(res: SpectralResults, out_path: Path, title: str = "Shaker test") -> Path:
     """Write the viewer page. Without a control (field data) only the Absolute view is offered."""
     test, spectra = res.test, res.spectra
-    in_view = (spectra.f >= res.band[0] * 0.8) & (spectra.f <= res.band[1])
+    in_view = (spectra.f >= res.band_hz[0] * 0.8) & (spectra.f <= res.band_hz[1])
     bin_to_display_index = -np.ones(spectra.f.size, dtype=int)
     bin_to_display_index[in_view] = np.arange(int(in_view.sum()))
 
     projectors = node_projectors(test.node_ids, test.channel_nodes, test.channel_dirs, test.responses)
     several_controls = test.has_control and test.controls.size > 1
     if several_controls:  # rms of the combined control spectrum the controller held to the profile
-        input_rms = float(np.sqrt(np.sum(res.G_ctrl[1:]) * (spectra.f[1] - spectra.f[0])))
+        input_rms = float(np.sqrt(np.sum(res.control_asd[1:]) * (spectra.f[1] - spectra.f[0])))
     elif test.has_control:
         # The control reads g = d_ctrl . e of the table, so its rms is |g| x the table rms. run()
         # rejects |g| < 0.5; the guard only protects hand-built results from dividing by ~0.
@@ -73,7 +73,7 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
             "units": test.units,
             "toSi": G0 if test.units.lower() == "g" else 1.0,
             "excitation": test.excitation_axis.tolist() if test.has_control else [],
-            "bandHz": list(res.band),
+            "bandHz": list(res.band_hz),
             "control": int(test.control) if test.has_control else -1,  # -1: field data, Absolute view only
             "reference": int(test.reference),
             "controls": test.controls.tolist(),
@@ -94,18 +94,18 @@ def build_viewer(res: Results, out_path: Path, title: str = "Shaker test") -> Pa
         ],
         "lines": [[int(a), int(b)] for a, b in test.lines],
         "responses": test.responses.tolist(),
-        "rigidProjector": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
+        "rigidProjector": np.round(res.rigid_projector, 8).tolist() if res.rigid_projector is not None else [],
         "projectors": {
             str(node_id): {"channelIdx": channel_idx.tolist(), "P": np.round(P, 8).tolist()} for node_id, (channel_idx, P) in projectors.items()
         },
         "peaks": [
-            {"bin": int(bin_to_display_index[peak.index]), "f": peak.f, "indicatorDb": peak.indicator_db, "coh": peak.coh}
+            {"bin": int(bin_to_display_index[peak.bin_index]), "f": peak.f, "indicatorDb": peak.indicator_db, "coh": peak.coh_weighted}
             for peak in res.peaks
-            if bin_to_display_index[peak.index] >= 0
+            if bin_to_display_index[peak.bin_index] >= 0
         ],
     }
     if several_controls:  # table motion per unit of controlled level, for the relative view and base nodes
-        data["tableScale"] = _round_sig_figs(res.ctrl_scale[in_view], 6)
+        data["tableScale"] = _round_sig_figs(res.control_scale[in_view], 6)
     if not test.has_control:  # field data: peaks come from the response ASDs, so plot those
         data["asd"] = [_round_sig_figs(spectra.Gxx[in_view, c]) for c in range(spectra.Gxx.shape[1])]
     # read_text turns any CRLF into LF and newline="\n" keeps it that way on Windows: the page's
@@ -148,7 +148,7 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
 
     The arrays are embedded **without** the SVD cleaning, with its noise matrix N (nresp x nresp)
     and both event lists, so the page can switch the cleaning on and off; it opens in the state
-    ``res.svd`` names.
+    ``res.svd_applied`` names.
     """
     from .transient import all_events, transient_display_indices
 
@@ -159,11 +159,11 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
     # The cleaning is a projection (N is idempotent), so the raw arrays cannot be rebuilt from the
     # cleaned ones: run_transient keeps them.
     acc = res.acc if res.acc_raw is None else res.acc_raw
-    disp = res.disp if res.disp_raw is None else res.disp_raw
+    disp = res.disp_mm if res.disp_raw_mm is None else res.disp_raw_mm
 
     def _events_json(events):
         chosen = res.events if events is None else events
-        return [{"sample": display_position[event.index], "t": event.t, "normMm": event.norm_mm, "channel": event.channel} for event in chosen]
+        return [{"sample": display_position[event.sample_index], "t": event.t, "normMm": event.norm_mm, "channel": event.channel} for event in chosen]
 
     data = {
         "meta": {
@@ -173,22 +173,22 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
             "excitation": test.excitation_axis.tolist() if test.has_control else [],
             "control": int(test.control) if test.has_control else -1,
             "controls": test.controls.tolist(),
-            "highpassHz": res.hp,
-            "lowpassHz": res.lp,
-            "baselineS": round(res.baseline, 6),
-            "windowS": [round(res.window[0], 6), round(res.window[1], 6)],
-            "minSpacingS": res.min_spacing,
+            "highpassHz": res.highpass_hz,
+            "lowpassHz": res.lowpass_hz,
+            "baselineS": round(res.baseline_s, 6),
+            "windowS": [round(res.window_s[0], 6), round(res.window_s[1], 6)],
+            "minSpacingS": res.min_spacing_s,
             "eventView": res.event_view,
             "nSamples": int(res.t.size),
             "step": decimation_step,
-            "svd": bool(res.svd),
+            "svd": bool(res.svd_applied),
             "svdRank": int(res.svd_rank),
-            "svdNDirections": int(res.svd_dirs),
+            "svdNDirections": int(res.svd_n_directions),
         },
         "t": _round_sig_figs(res.t[display_samples], 9),
         "acc": [_round_sig_figs(acc[display_samples, c], 7) for c in range(acc.shape[1])],
         "disp": [_round_sig_figs(disp[display_samples, c], 7) for c in range(disp.shape[1])],
-        "rigidProjector": np.round(res.rigid_R, 8).tolist() if res.rigid_R is not None else [],
+        "rigidProjector": np.round(res.rigid_projector, 8).tolist() if res.rigid_projector is not None else [],
         "svdNoise": np.round(res.svd_noise, 10).tolist() if res.svd_noise is not None else [],  # []: no switch
         "events": _events_json(res.events_svd),
         "eventsRaw": _events_json(res.events_raw),
@@ -196,7 +196,7 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
     }
     if test.has_control:
         data["tableAcc"] = _round_sig_figs(res.table_acc[display_samples], 7)
-        data["tableDisp"] = _round_sig_figs(res.table_disp[display_samples], 7)
+        data["tableDisp"] = _round_sig_figs(res.table_disp_mm[display_samples], 7)
     html = _TRANSIENT_TEMPLATE.read_text(encoding="utf-8").replace("/*__ODS_DATA__*/", embed_json(data))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8", newline="\n")

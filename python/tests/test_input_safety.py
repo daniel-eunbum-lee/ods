@@ -25,7 +25,7 @@ import scipy.io
 
 import ods.io
 from ods.io import load_test
-from ods.pipeline import csv_cell, export, run
+from ods.pipeline import csv_cell, export_results, run
 from ods.synth import build_box_model, simulate, write_test
 from ods.viewer import build_viewer
 
@@ -37,7 +37,7 @@ def folders(tmp_path_factory):
     """The same small synthetic test written as .npz, .mat and .csv."""
     d = tmp_path_factory.mktemp("safety")
     model = build_box_model()
-    sim = simulate(model, "Z", fs=1024.0, duration=4.0, seed=5)
+    sim = simulate(model, "Z", fs=1024.0, duration_s=4.0, seed=5)
     for fmt in ("npz", "mat", "csv"):
         write_test(d / fmt, model, sim, fmt=fmt)
     return d
@@ -45,7 +45,7 @@ def folders(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def results(folders):
-    return run(load_test(folders / "npz"), df=4.0, band=(20.0, 400.0))
+    return run(load_test(folders / "npz"), df=4.0, band_hz=(20.0, 400.0))
 
 
 def _copy_with_meta(src: Path, dst: Path, **meta) -> Path:
@@ -230,7 +230,7 @@ def test_export_keeps_hostile_channel_names_in_their_own_cell(results, tmp_path)
     for i, c in enumerate(t.responses[: len(HOSTILE)]):
         names[c] = HOSTILE[i]
     res = dataclasses.replace(results, test=dataclasses.replace(t, channel_names=names, units="g,=x"))
-    export(res, tmp_path)  # used to raise UnicodeEncodeError on the Korean name (latin-1 header)
+    export_results(res, tmp_path)  # used to raise UnicodeEncodeError on the Korean name (latin-1 header)
 
     with open(tmp_path / "transmissibility.csv", newline="", encoding="utf-8") as fh:
         rows = list(csv.reader(fh))

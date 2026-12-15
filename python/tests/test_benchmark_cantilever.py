@@ -48,7 +48,7 @@ import scipy.optimize
 
 from ods import G0
 from ods.io import load_test
-from ods.pipeline import export, run
+from ods.pipeline import export_results, run
 from ods.shapes import mac
 
 # Aluminium strip, SI units: 200 x 25 x 3 mm.
@@ -178,9 +178,9 @@ def cantilever(tmp_path_factory):
     d = tmp_path_factory.mktemp("cantilever")
     write_cantilever_test(d, seed=7)
     test = load_test(d)
-    res = run(test, df=DF, band=BAND)
+    res = run(test, df=DF, band_hz=BAND)
     out = d / "out"
-    export(res, out)
+    export_results(res, out)
     return test, res, out
 
 
@@ -246,9 +246,9 @@ def test_peaks_are_the_cantilever_modes(cantilever, record_metric):
     # against limits of 0.47, 1.55 and 4.33 Hz.
     tol = np.maximum(1.5 * DF, 0.1 * ETA * fn)
     record_metric("peak_freq_error_over_limit_max", np.max(np.abs(found - fn) / tol), 1.0)
-    record_metric("peak_coherence_min", min(p.coh for p in res.peaks), 0.95, op=">")
+    record_metric("peak_coherence_min", min(p.coh_weighted for p in res.peaks), 0.95, op=">")
     assert np.all(np.abs(found - fn) <= tol), f"peaks {found} vs exact {fn}"
-    assert min(p.coh for p in res.peaks) > 0.95  # 82-seed worst: 0.968
+    assert min(p.coh_weighted for p in res.peaks) > 0.95  # 82-seed worst: 0.968
 
 
 def test_ods_at_each_peak_matches_exact_shape(cantilever, record_metric):
@@ -260,14 +260,14 @@ def test_ods_at_each_peak_matches_exact_shape(cantilever, record_metric):
     amp_tol = [0.08, 0.015, 0.015]
     for mode, (p, lam_n, tol) in enumerate(zip(res.peaks, lams, amp_tol), 1):
         T_true = cantilever_T(XI, [p.f])[0]
-        T_meas = res.spectra.T[p.index, test.responses]
+        T_meas = res.spectra.T[p.bin_index, test.responses]
         record_metric(f"ods_one_minus_mac_mode{mode}", 1 - mac(T_meas, T_true), 1e-5, note=f"peak at {p.f:.1f} Hz")
         record_metric(f"ods_tip_amplitude_error_mode{mode}", abs(T_meas[-1] / T_true[-1] - 1), tol, note=f"peak at {p.f:.1f} Hz")
         assert 1 - mac(T_meas, T_true) < 1e-5  # 82-seed worst: 2.2e-6
         assert np.abs(T_meas[-1] / T_true[-1] - 1) < tol
         # The ODS is not the mode shape: nearby modes and the residual of the rest mix in.
         # It must sit exactly as far from the classical mode as the exact solution does.
-        disp_meas = res.disp[p.index, test.responses]
+        disp_meas = res.disp_mm_per_unit[p.bin_index, test.responses]
         mac_true = mac(T_true - 1, cantilever_mode(lam_n, XI))
         assert mac(disp_meas, cantilever_mode(lam_n, XI)) == pytest.approx(mac_true, abs=2e-4)  # worst of 20 seeds: 5.6e-5
 

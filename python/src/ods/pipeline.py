@@ -7,29 +7,43 @@ from pathlib import Path
 
 import numpy as np
 
+from ._compat import module_aliases, renamed_fields, renamed_kwargs
 from .io import TestData
 from .shapes import Peak, accel_to_displacement, find_peaks, relative_transmissibility, rigid_body_projector
 from .spectra import Spectra, combine_controls, compute_spectra, nfft_for_resolution
 
 
+@renamed_fields(  # old names, through 0.7.x (issue #35)
+    T_el="T_elastic",
+    disp="disp_mm_per_unit",
+    disp_el="disp_elastic_mm_per_unit",
+    rigid_R="rigid_projector",
+    band="band_hz",
+    G_ctrl="control_asd",
+    ctrl_scale="control_scale",
+)
 @dataclass
-class Results:
+class SpectralResults:
+    """What ``run`` returns: spectra, transmissibility views, displacement (mm per unit of input
+    acceleration) and peaks. Old field names work through 0.7.x with a DeprecationWarning."""
+
     test: TestData
     spectra: Spectra
     # The relative and elastic views need the table motion, so they are None without a control.
     T_rel: np.ndarray | None  # (nf, nch) transmissibility relative to the table, (unit/unit)
-    T_el: np.ndarray | None  # (nf, nch) elastic part: rigid-body motion removed (control column = 0)
+    T_elastic: np.ndarray | None  # (nf, nch) elastic part: rigid-body motion removed (control column = 0)
     # With a control: displacement relative to the table, mm per unit of table accel.
     # Field data (reference only): absolute displacement, mm per unit of reference accel.
-    disp: np.ndarray  # (nf, nch)
-    disp_el: np.ndarray | None  # (nf, nch) elastic displacement, mm per unit of input accel
-    rigid_R: np.ndarray | None  # (nresp, nresp) rigid-body removal projector over response channels
+    disp_mm_per_unit: np.ndarray  # (nf, nch)
+    disp_elastic_mm_per_unit: np.ndarray | None  # (nf, nch) elastic displacement, mm per unit of input accel
+    rigid_projector: np.ndarray | None  # (nresp, nresp) R: rigid-body removal projector over the response channels
     peaks: list[Peak]
-    band: tuple[float, float]
+    band_hz: tuple[float, float]  # (min, max) Hz
     # Shaker test only (None for field data): the combined control ASD in table units (units^2/Hz)
     # and the real per-bin scale s = sqrt((G_pp / g_p^2) / G_ctrl) applied to T (1 for one control).
-    G_ctrl: np.ndarray | None = None
-    ctrl_scale: np.ndarray | None = None
+    control_asd: np.ndarray | None = None
+    control_scale: np.ndarray | None = None
+
 
 
 def check_reference_signals(test: TestData) -> None:
@@ -57,13 +71,20 @@ def control_gains(test: TestData) -> np.ndarray:
     return gains
 
 
+@renamed_kwargs(band="band_hz")
 def run(
     test: TestData,
     df: float = 0.625,
-    band: tuple[float, float] = (20.0, 2000.0),
+    band_hz: tuple[float, float] = (20.0, 2000.0),
     prominence_db: float = 3.0,
     min_coh: float = 0.5,
-) -> Results:
+) -> SpectralResults:
+    """Spectral ODS of ``test``: spectra at resolution ``df`` (Hz), then peaks in ``band_hz``.
+
+    ``band_hz`` is the (min, max) analysis band in Hz; a peak needs ``prominence_db`` dB of
+    prominence and a weighted coherence of at least ``min_coh``. The keyword ``band`` still works
+    through 0.7.x with a DeprecationWarning. Raises ``ValueError`` for a bad ``df`` or reference.
+    """
     reference = test.reference
     check_reference_signals(test)
     if not df > 0:
@@ -78,9 +99,9 @@ def run(
         disp = accel_to_displacement(spectra.T, spectra.f, test.units)
         others = test.others
         peaks = find_peaks(
-            spectra.f, spectra.T[:, others], spectra.coh[:, others], band, prominence_db, min_coh, channel_power=spectra.Gxx[:, others]
+            spectra.f, spectra.T[:, others], spectra.coh[:, others], band_hz, prominence_db, min_coh, channel_power=spectra.Gxx[:, others]
         )
-        return Results(test, spectra, None, None, disp, None, None, peaks, band)
+        return SpectralResults(test, spectra, None, None, disp, None, None, peaks, band_hz)
 
     # H1 is referenced to what the control reads, (d_ctrl . e) * table acceleration. Rescale so
     # T is per unit table acceleration along e; otherwise an inverted (-Z) or skewed control
@@ -93,13 +114,13 @@ def run(
     # per bin to the control ASD the controller held to the profile (average or max of the
     # controls), so |T| reads "per unit of controlled level". control_scale is real, so phase
     # is untouched; one control gives control_scale = 1 exactly.
-    G_ctrl = combine_controls(spectra.Gxx, test.controls, gains, test.control_scheme)
+    control_asd = combine_controls(spectra.Gxx, test.controls, gains, test.control_scheme)
     T_table = spectra.T  # per unit table acceleration (at control p), before the controller's scaling
     if test.controls.size > 1:
         G_phase_ref = spectra.Gxx[:, test.control] / phase_ref_gain**2
         with np.errstate(divide="ignore", invalid="ignore"):
-            control_scale = np.sqrt(G_phase_ref / G_ctrl)
-        control_scale = np.where(np.isfinite(control_scale) & (G_ctrl > 0), control_scale, 1.0)
+            control_scale = np.sqrt(G_phase_ref / control_asd)
+        control_scale = np.where(np.isfinite(control_scale) & (control_asd > 0), control_scale, 1.0)
         spectra.T = spectra.T * control_scale[:, None]
     else:
         control_scale = np.ones_like(spectra.f)
@@ -115,14 +136,14 @@ def run(
     R = rigid_body_projector(positions, test.channel_dirs[resp])
     T_elastic = np.zeros_like(T_rel)
     T_elastic[:, resp] = T_rel[:, resp] @ R.T  # table motion is rigid too, so T or T_rel give the same result
-    disp_el = accel_to_displacement(T_elastic, spectra.f, test.units)
+    disp_elastic = accel_to_displacement(T_elastic, spectra.f, test.units)
 
     # Peaks come from T per unit table motion: control_scale(f) follows the control spectra, not the unit.
     # Under max control a fixture resonance dips control_scale, which flattens a real mode on its flank
     # (parity-multi at df 2 Hz loses the 224 Hz mode if peaks are picked from the scaled T).
     # control_scale is one real number per bin, so MPC and the |T|^2-weighted coherence are unaffected.
-    peaks = find_peaks(spectra.f, T_table[:, resp], spectra.coh[:, resp], band, prominence_db, min_coh)
-    return Results(test, spectra, T_rel, T_elastic, disp, disp_el, R, peaks, band, G_ctrl, control_scale)
+    peaks = find_peaks(spectra.f, T_table[:, resp], spectra.coh[:, resp], band_hz, prominence_db, min_coh)
+    return SpectralResults(test, spectra, T_rel, T_elastic, disp, disp_elastic, R, peaks, band_hz, control_asd, control_scale)
 
 
 def csv_cell(text: str) -> str:
@@ -140,26 +161,26 @@ def csv_cell(text: str) -> str:
     return text
 
 
-def export(res: Results, out_dir: Path) -> list[Path]:
+def export_results(res: SpectralResults, out_dir: Path) -> list[Path]:
     """Write NPZ (everything) + CSVs (spectra and per-peak shapes). Returns written paths."""
     out_dir.mkdir(parents=True, exist_ok=True)
     test, spectra = res.test, res.spectra
     names = test.channel_names
     written = []
 
-    peak_bins = [peak.index for peak in res.peaks]
+    peak_bins = [peak.bin_index for peak in res.peaks]
     # Relative / elastic arrays exist only with a control (shaker test); field data leaves them out.
     control_only_arrays = (
         dict(
             T_rel=res.T_rel,
-            T_elastic=res.T_el,
-            disp_elastic_mm_per_unit=res.disp_el,
-            rigid_R=res.rigid_R,
-            peak_shapes_elastic_mm_per_unit=res.disp_el[peak_bins],
+            T_elastic=res.T_elastic,
+            disp_elastic_mm_per_unit=res.disp_elastic_mm_per_unit,
+            rigid_R=res.rigid_projector,
+            peak_shapes_elastic_mm_per_unit=res.disp_elastic_mm_per_unit[peak_bins],
             control_channels=test.controls,
             control_scheme=test.control_scheme or "single",
-            Gctrl=res.G_ctrl,
-            ctrl_scale=res.ctrl_scale,
+            Gctrl=res.control_asd,
+            ctrl_scale=res.control_scale,
         )
         if test.has_control
         else {}
@@ -169,7 +190,7 @@ def export(res: Results, out_dir: Path) -> list[Path]:
         out_path,
         f=spectra.f,
         T=spectra.T,
-        disp_mm_per_unit=res.disp,
+        disp_mm_per_unit=res.disp_mm_per_unit,
         **control_only_arrays,
         reference_role="control" if test.has_control else "reference",
         reference_channel=test.reference,
@@ -180,17 +201,17 @@ def export(res: Results, out_dir: Path) -> list[Path]:
         channel_nodes=test.channel_nodes,
         channel_dirs=test.channel_dirs,
         peak_f=np.array([peak.f for peak in res.peaks]),
-        peak_index=np.array([peak.index for peak in res.peaks], dtype=int),
+        peak_index=np.array([peak.bin_index for peak in res.peaks], dtype=int),
         peak_mpc_abs=np.array([peak.mpc for peak in res.peaks]),
-        peak_coh_weighted=np.array([peak.coh for peak in res.peaks]),
-        peak_shapes_mm_per_unit=res.disp[peak_bins],
+        peak_coh_weighted=np.array([peak.coh_weighted for peak in res.peaks]),
+        peak_shapes_mm_per_unit=res.disp_mm_per_unit[peak_bins],
         nfft=spectra.nfft,
         n_avg=spectra.n_avg,
         fs=test.fs,
     )
     written.append(out_path)
 
-    up_to_fmax = spectra.f <= res.band[1]
+    up_to_fmax = spectra.f <= res.band_hz[1]
     f = spectra.f[up_to_fmax]
 
     def _write_csv_table(path: Path, header: list[str], cols: list[np.ndarray]) -> None:
@@ -207,7 +228,7 @@ def export(res: Results, out_dir: Path) -> list[Path]:
     asd_head, asd_cols = ["f_hz"] + [f"{n}_{asd_unit}" for n in names], [f, spectra.Gxx[up_to_fmax]]
     if test.has_control and test.controls.size > 1:  # the combined control spectrum the controller held
         asd_head.append(f"control_{test.control_scheme}_{asd_unit}")
-        asd_cols.append(res.G_ctrl[up_to_fmax])
+        asd_cols.append(res.control_asd[up_to_fmax])
     _write_csv_table(out_dir / "asd.csv", asd_head, asd_cols)
 
     out_path = out_dir / "ods_peaks.csv"
@@ -231,19 +252,23 @@ def export(res: Results, out_dir: Path) -> list[Path]:
             return f"{abs(z):.6g},{np.degrees(np.angle(z)):.2f}"
 
         for peak_number, peak in enumerate(res.peaks, start=1):
-            bin_index = peak.index
+            bin_index = peak.bin_index
             for c in test.responses:
                 dx, dy, dz = test.channel_dirs[c]
                 if test.has_control:
                     vals = (
                         f"{_mag_phase(spectra.T[bin_index, c])},{_mag_phase(res.T_rel[bin_index, c])},"
-                        f"{_mag_phase(res.disp[bin_index, c])},{_mag_phase(res.disp_el[bin_index, c])}"
+                        f"{_mag_phase(res.disp_mm_per_unit[bin_index, c])},{_mag_phase(res.disp_elastic_mm_per_unit[bin_index, c])}"
                     )
                 else:
-                    vals = f"{_mag_phase(spectra.T[bin_index, c])},{_mag_phase(res.disp[bin_index, c])}"
+                    vals = f"{_mag_phase(spectra.T[bin_index, c])},{_mag_phase(res.disp_mm_per_unit[bin_index, c])}"
                 fh.write(
                     f"{peak_number},{peak.f:.3f},{peak.mpc:.3f},{csv_cell(names[c])},{test.channel_nodes[c]},"
                     f"{dx:g},{dy:g},{dz:g},{vals},{spectra.coh[bin_index, c]:.4f}\n"
                 )
     written.append(out_path)
     return written
+
+
+# Old names, through 0.7.x (issue #35): ``Results`` and ``export`` warn and serve the new ones.
+__getattr__ = module_aliases(__name__, globals(), Results="SpectralResults", export="export_results")

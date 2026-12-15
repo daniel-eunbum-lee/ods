@@ -138,7 +138,7 @@ python/                  Python implementation (pyproject.toml, uv.lock)
     io.py                load test folders (CSV/NPZ + geometry)
     spectra.py           Welch H1 transmissibility, coherence, ASDs
     shapes.py            relative/elastic transforms, displacement, peak picking, MPC, MAC
-    pipeline.py          run() and export()
+    pipeline.py          run() and export_results()
     transient.py         time-domain ODS for shock/transients: run_transient(), export_transient()
     viewer.py            builds the HTML viewers from viewer_template.html / transient_viewer_template.html
     synth.py             synthetic box-on-isolators test with known modes (random or half-sine shock)

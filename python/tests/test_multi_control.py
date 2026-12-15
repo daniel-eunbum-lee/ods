@@ -18,7 +18,7 @@ import scipy.io
 
 from ods.__main__ import main
 from ods.io import load_test
-from ods.pipeline import export, run
+from ods.pipeline import export_results, run
 from ods.spectra import combine_controls
 from ods.viewer import build_viewer
 
@@ -27,7 +27,7 @@ MULTI = TESTDATA / "data" / "parity-multi"
 SINGLE = TESTDATA / "data" / "parity"
 if not MULTI.is_dir():
     pytest.skip("testdata/ not present", allow_module_level=True)
-OPTS = dict(df=4.0, band=(20.0, 450.0))
+OPTS = dict(df=4.0, band_hz=(20.0, 450.0))
 
 
 def _copy(src: Path, dst: Path, meta: dict | None = None, roles: dict[str, str] | None = None) -> Path:
@@ -129,7 +129,7 @@ def test_a_scheme_with_one_control_changes_nothing(tmp_path, single):
     res = run(load_test(_copy(SINGLE, tmp_path / "t", meta={"control_scheme": "max"})), **OPTS)
     np.testing.assert_array_equal(res.spectra.T, single.spectra.T)
     np.testing.assert_array_equal(res.T_rel, single.T_rel)
-    np.testing.assert_array_equal(res.ctrl_scale, np.ones_like(res.spectra.f))
+    np.testing.assert_array_equal(res.control_scale, np.ones_like(res.spectra.f))
 
 
 def test_a_skewed_control_is_named(tmp_path):
@@ -162,11 +162,11 @@ def test_combine_controls_averages_or_maxes_gain_corrected_asds():
 def test_identical_controls_reproduce_the_single_control_run(tmp_path, single):
     """Exact copies of CTRL (one inverted): s = 1 and every view equals the one-control result."""
     res = run(load_test(_with_copies_of_ctrl(tmp_path / "t")), **OPTS)
-    np.testing.assert_allclose(res.ctrl_scale[1:], 1.0, rtol=1e-12)
+    np.testing.assert_allclose(res.control_scale[1:], 1.0, rtol=1e-12)
     resp = single.test.responses
     np.testing.assert_allclose(res.spectra.T[:, resp], single.spectra.T[:, resp], rtol=1e-10, atol=1e-14)
-    np.testing.assert_allclose(res.T_el[:, resp], single.T_el[:, resp], rtol=1e-9, atol=1e-12)
-    np.testing.assert_allclose(res.G_ctrl, single.G_ctrl, rtol=1e-12)
+    np.testing.assert_allclose(res.T_elastic[:, resp], single.T_elastic[:, resp], rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(res.control_asd, single.control_asd, rtol=1e-12)
     assert [p.f for p in res.peaks] == [p.f for p in single.peaks]
     # The copies are the table too: no motion relative to it.
     np.testing.assert_allclose(res.T_rel[:, res.test.controls], 0.0, atol=1e-10)
@@ -176,9 +176,9 @@ def test_scale_is_the_controlled_level(multi):
     t, sp = multi.test, multi.spectra
     gains = t.channel_dirs[t.controls] @ t.excitation_axis
     G_tab = sp.Gxx[:, t.controls] / gains**2
-    np.testing.assert_allclose(multi.G_ctrl, G_tab.max(axis=1), rtol=1e-12)
-    s = multi.ctrl_scale
-    np.testing.assert_allclose(s[1:], np.sqrt(sp.Gbb[1:] / multi.G_ctrl[1:]), rtol=1e-12)
+    np.testing.assert_allclose(multi.control_asd, G_tab.max(axis=1), rtol=1e-12)
+    s = multi.control_scale
+    np.testing.assert_allclose(s[1:], np.sqrt(sp.Gbb[1:] / multi.control_asd[1:]), rtol=1e-12)
     assert np.all(s <= 1 + 1e-12)  # max: the phase reference is never above the max
     k = int(np.argmin(np.abs(sp.f - 180.0)))
     assert 0.08 < s[k] < 0.2  # the Q = 8 fixture mode under CTRL2: s ~ 1/Q
@@ -189,11 +189,11 @@ def test_average_scheme(tmp_path):
     res = run(load_test(_copy(MULTI, tmp_path / "t", meta={"control_scheme": "average"})), **OPTS)
     t, sp = res.test, res.spectra
     gains = t.channel_dirs[t.controls] @ t.excitation_axis
-    np.testing.assert_allclose(res.G_ctrl, (sp.Gxx[:, t.controls] / gains**2).mean(axis=1), rtol=1e-12)
+    np.testing.assert_allclose(res.control_asd, (sp.Gxx[:, t.controls] / gains**2).mean(axis=1), rtol=1e-12)
 
 
 def test_t_is_scaled_and_relative_view_subtracts_the_scaled_table(multi, single):
-    t, s = multi.test, multi.ctrl_scale
+    t, s = multi.test, multi.control_scale
     resp = single.test.responses
     off = len([c for c in t.controls if c < t.control])  # CTRL3 inserted before every parity column
     np.testing.assert_allclose(multi.spectra.T[:, resp + off], s[:, None] * single.spectra.T[:, resp], rtol=1e-10, atol=1e-14)
@@ -213,7 +213,7 @@ def test_inverted_control_as_phase_reference_gives_the_same_shapes(tmp_path, mul
     res = run(load_test(_copy(MULTI, tmp_path / "t", meta={"control_reference": "CTRL3"})), **OPTS)
     resp = multi.test.responses
     for p in multi.peaks:
-        a, b = multi.spectra.T[p.index, resp], res.spectra.T[p.index, resp]
+        a, b = multi.spectra.T[p.bin_index, resp], res.spectra.T[p.bin_index, resp]
         assert np.abs(np.vdot(a, b)) ** 2 / (np.vdot(a, a).real * np.vdot(b, b).real) > 0.999
         assert np.linalg.norm(b) == pytest.approx(np.linalg.norm(a), rel=0.05)  # no sign or gain flip
 
@@ -222,18 +222,18 @@ def test_inverted_control_as_phase_reference_gives_the_same_shapes(tmp_path, mul
 
 
 def test_export_writes_the_control_spectrum(multi, tmp_path):
-    export(multi, tmp_path)
+    export_results(multi, tmp_path)
     z = np.load(tmp_path / "ods_results.npz")
     assert str(z["control_scheme"]) == "max" and z["control_channels"].tolist() == multi.test.controls.tolist()
     assert int(z["reference_channel"]) == multi.test.control
-    np.testing.assert_array_equal(z["Gctrl"], multi.G_ctrl)
-    np.testing.assert_array_equal(z["ctrl_scale"], multi.ctrl_scale)
+    np.testing.assert_array_equal(z["Gctrl"], multi.control_asd)
+    np.testing.assert_array_equal(z["ctrl_scale"], multi.control_scale)
     header = (tmp_path / "asd.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
     assert header[-1] == "control_max_g^2/Hz" and len(header) == len(multi.test.channel_names) + 2
 
 
 def test_single_control_export_has_no_combined_column(single, tmp_path):
-    export(single, tmp_path)
+    export_results(single, tmp_path)
     assert str(np.load(tmp_path / "ods_results.npz")["control_scheme"]) == "single"
     assert "control_" not in (tmp_path / "asd.csv").read_text(encoding="utf-8").splitlines()[0]
 
@@ -251,7 +251,7 @@ def test_viewer_gets_controls_scheme_and_scale(multi, tmp_path):
     assert d["meta"]["control"] == t.control
     assert len(d["tableScale"]) == len(d["f"]) and max(d["tableScale"]) <= 1 + 1e-9
     df = sp.f[1] - sp.f[0]
-    assert d["meta"]["inputRms"] == pytest.approx(np.sqrt(multi.G_ctrl[1:].sum() * df), rel=1e-9)
+    assert d["meta"]["inputRms"] == pytest.approx(np.sqrt(multi.control_asd[1:].sum() * df), rel=1e-9)
 
 
 def test_single_control_viewer_has_no_scale(single, tmp_path):
@@ -270,8 +270,8 @@ def test_peaks_come_from_the_unscaled_t_at_finer_resolution():
 
     Picking from the scaled T would lose it; the single-control run finds it too.
     """
-    res = run(load_test(MULTI), df=2.0, band=(20.0, 450.0))
-    single = run(load_test(SINGLE), df=2.0, band=(20.0, 450.0))
+    res = run(load_test(MULTI), df=2.0, band_hz=(20.0, 450.0))
+    single = run(load_test(SINGLE), df=2.0, band_hz=(20.0, 450.0))
     assert 224.0 in [p.f for p in res.peaks]
     assert [p.f for p in res.peaks] == [p.f for p in single.peaks]
 
