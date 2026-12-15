@@ -16,7 +16,7 @@ function res = runPipeline(test, opts)
     if nargin < 2, opts = struct(); end
     df = getOpt(opts, 'df', 0.625);
     band = getOpt(opts, 'band', [20 2000]);
-    promDb = getOpt(opts, 'prominenceDb', 3);
+    prominenceDb = getOpt(opts, 'prominenceDb', 3);
     minCoh = getOpt(opts, 'minCoh', 0.5);
 
     nfft = 2 ^ ceil(log2(test.fs / df));
@@ -38,17 +38,17 @@ function res = runPipeline(test, opts)
         % its own axis. No table motion is known, so there is no relative or elastic view. Peaks
         % come from the response ASDs: T is a ratio to another response channel, whose peaks
         % mark dips in the reference as much as resonances.
-        sp = ods.computeSpectra(test.data, test.reference, test.fs, nfft);
+        spectra = ods.computeSpectra(test.data, test.reference, test.fs, nfft);
         others = setdiff(1:numel(test.channelNames), test.reference);
         res.test = test;
-        res.sp = sp;
+        res.sp = spectra;
         res.Trel = [];
         res.Tel = [];
-        res.disp = ods.accelToDisplacement(sp.T, sp.f, test.units);
+        res.disp = ods.accelToDisplacement(spectra.T, spectra.f, test.units);
         res.dispEl = [];
         res.rigidR = [];
-        res.peaks = ods.findPeaks(sp.f, sp.T(:, others), sp.coh(:, others), band, promDb, minCoh, [], ...
-            sp.Gxx(:, others));
+        res.peaks = ods.findPeaks(spectra.f, spectra.T(:, others), spectra.coh(:, others), band, prominenceDb, minCoh, [], ...
+            spectra.Gxx(:, others));
         res.band = band;
         res.Gctrl = [];
         res.ctrlScale = [];
@@ -60,62 +60,62 @@ function res = runPipeline(test, opts)
                 test.channelNames{c});
         end
     end
-    sp = ods.computeSpectra(test.data, test.control, test.fs, nfft);
+    spectra = ods.computeSpectra(test.data, test.control, test.fs, nfft);
     % H1 is referenced to what the control reads, (d_ctrl . e) * table acceleration. Rescale
     % so T is per unit table acceleration along e; otherwise an inverted (-Z) or skewed
     % control breaks the relative view and the base-node motion.
-    multi = numel(test.controls) > 1;
+    severalControls = numel(test.controls) > 1;
     gains = test.channelDirs(test.controls, :) * test.excitation(:);
     for j = 1:numel(gains)
         if abs(gains(j)) < 0.5
             name = 'Control';
-            if multi, name = sprintf('Control ''%s''', test.channelNames{test.controls(j)}); end
+            if severalControls, name = sprintf('Control ''%s''', test.channelNames{test.controls(j)}); end
             error('ods:runPipeline', ['%s direction is %.0f deg from the excitation axis; ' ...
                 'check its direction in channels.csv and excitation_axis in test.json'], ...
                 name, acosd(min(1, abs(gains(j)))));
         end
     end
-    gain = gains(test.controls == test.control);
-    % b = gain * a_table, so H1 against b is T_true / gain: multiply to get T per unit a_table.
-    sp.T = sp.T * gain;
-    Ttable = sp.T;   % per unit table acceleration (at the phase reference), before scaling
+    phaseRefGain = gains(test.controls == test.control);
+    % b = phaseRefGain * a_table, so H1 against b is T_true / phaseRefGain: multiply to get T per unit a_table.
+    spectra.T = spectra.T * phaseRefGain;
+    Ttable = spectra.T;   % per unit table acceleration (at the phase reference), before scaling
     % Several controls: the phase stays referenced to control p, but the magnitude is rescaled
     % per bin to the control ASD the controller held to the profile (average or max of the
-    % controls), so |T| reads "per unit of controlled level". s is real, so the phase is
-    % untouched; one control gives s = 1 exactly.
-    Gctrl = ods.combineControls(sp.Gxx, test.controls, gains, test.controlScheme);
-    if multi
-        s = sqrt((sp.Gxx(:, test.control) / gain ^ 2) ./ Gctrl);
-        s(~isfinite(s) | ~(Gctrl > 0)) = 1;
-        sp.T = sp.T .* s;
-        % The table moves rigidly by s (per unit controlled level) along e: subtract s (d.e).
-        Trel = ods.relativeTransmissibility(sp.T, test.channelDirs, test.excitation, s);
+    % controls), so |T| reads "per unit of controlled level". controlScale is real, so the
+    % phase is untouched; one control gives controlScale = 1 exactly.
+    Gctrl = ods.combineControls(spectra.Gxx, test.controls, gains, test.controlScheme);
+    if severalControls
+        controlScale = sqrt((spectra.Gxx(:, test.control) / phaseRefGain ^ 2) ./ Gctrl);
+        controlScale(~isfinite(controlScale) | ~(Gctrl > 0)) = 1;
+        spectra.T = spectra.T .* controlScale;
+        % The table moves rigidly by controlScale (per unit controlled level) along e: subtract controlScale (d.e).
+        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitation, controlScale);
     else
-        s = ones(size(sp.f(:)));
-        Trel = ods.relativeTransmissibility(sp.T, test.channelDirs, test.excitation);
+        controlScale = ones(size(spectra.f(:)));
+        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitation);
     end
     Trel(:, test.control) = 0;   % the phase reference: zero relative motion by definition
 
     [~, loc] = ismember(test.channelNodes(resp), test.nodeIds);
     R = ods.rigidBodyProjector(test.nodeXyz(loc, :), test.channelDirs(resp, :));
-    Tel = zeros(size(Trel));
-    Tel(:, resp) = Trel(:, resp) * R.';   % table motion is rigid too, so T or T_rel give the same
+    Telastic = zeros(size(Trel));
+    Telastic(:, resp) = Trel(:, resp) * R.';   % table motion is rigid too, so T or T_rel give the same
 
     res.test = test;
-    res.sp = sp;
+    res.sp = spectra;
     res.Trel = Trel;
-    res.Tel = Tel;
-    res.disp = ods.accelToDisplacement(Trel, sp.f, test.units);
-    res.dispEl = ods.accelToDisplacement(Tel, sp.f, test.units);
+    res.Tel = Telastic;
+    res.disp = ods.accelToDisplacement(Trel, spectra.f, test.units);
+    res.dispEl = ods.accelToDisplacement(Telastic, spectra.f, test.units);
     res.rigidR = R;
-    % Peaks come from T per unit table motion: s(f) follows the control spectra, not the unit.
-    % Under max control a fixture resonance dips s, which flattens a real mode on its flank
+    % Peaks come from T per unit table motion: controlScale(f) follows the control spectra, not the unit.
+    % Under max control a fixture resonance dips controlScale, which flattens a real mode on its flank
     % (parity-multi at df 2 Hz loses the 224 Hz mode if peaks are picked from the scaled T).
-    % s is one real number per bin, so MPC and the |T|^2-weighted coherence are unaffected.
-    res.peaks = ods.findPeaks(sp.f, Ttable(:, resp), sp.coh(:, resp), band, promDb, minCoh);
+    % controlScale is one real number per bin, so MPC and the |T|^2-weighted coherence are unaffected.
+    res.peaks = ods.findPeaks(spectra.f, Ttable(:, resp), spectra.coh(:, resp), band, prominenceDb, minCoh);
     res.band = band;
     res.Gctrl = Gctrl;
-    res.ctrlScale = s;
+    res.ctrlScale = controlScale;
 end
 
 function v = getOpt(opts, name, default)

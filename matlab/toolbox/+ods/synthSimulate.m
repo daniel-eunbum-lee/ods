@@ -26,8 +26,8 @@ function sim = synthSimulate(model, axisName, fs, duration, seed, noiseAsd)
     f = (0:N / 2)' * fs / N;
 
     % Complex Gaussian bins with E|X_k|^2 = S_k fs N / 2 give a one-sided ASD S_k.
-    sc = sqrt(ods.navmatAsd(f) * fs * N / 4);
-    Xb = sc .* (randn(size(f)) + 1i * randn(size(f)));
+    binAmplitude = sqrt(ods.navmatAsd(f) * fs * N / 4);
+    Xb = binAmplitude .* (randn(size(f)) + 1i * randn(size(f)));
     Xb(1) = 0;
     Xb(end) = real(Xb(end));
     base = irfft(Xb, N);
@@ -62,8 +62,8 @@ end
 
 function x = irfft(X, N)
 % Inverse of a one-sided spectrum (numpy.fft.irfft for even N), column-wise.
-    full = [X; conj(X(end - 1:-1:2, :))];
-    x = real(ifft(full, N, 1));
+    twoSided = [X; conj(X(end - 1:-1:2, :))];
+    x = real(ifft(twoSided, N, 1));
 end
 
 function seedRng(seed)

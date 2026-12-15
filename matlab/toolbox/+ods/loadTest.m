@@ -48,27 +48,27 @@ function test = loadTest(testDir)
 
     % --- geometry
     geo = ods.readCsv(fullfile(testDir, 'geometry.csv'));
-    nodeIds = str2double(col(geo, 'node'));
-    nodeXyz = [str2double(col(geo, 'x')), str2double(col(geo, 'y')), str2double(col(geo, 'z'))];
+    nodeIds = str2double(column(geo, 'node'));
+    nodeXyz = [str2double(column(geo, 'x')), str2double(column(geo, 'y')), str2double(column(geo, 'z'))];
     bad = ~isfinite(nodeIds) | any(~isfinite(nodeXyz), 2);   % NaN = not a number, or "nan"/"inf"
     if any(bad)
-        ids = col(geo, 'node');
+        ids = column(geo, 'node');
         error('ods:loadTest', 'geometry.csv has non-numeric or non-finite values for node(s) %s', ...
             strjoin(ids(bad)', ', '));
     end
     if any(strcmp(geo.header, 'base'))
-        nodeIsBase = ismember(lower(col(geo, 'base')), {'1', 'true', 'yes'});
+        nodeIsBase = ismember(lower(column(geo, 'base')), {'1', 'true', 'yes'});
     else
         nodeIsBase = false(numel(nodeIds), 1);
     end
 
     % --- channels
     ch = ods.readCsv(fullfile(testDir, 'channels.csv'));
-    chNames = col(ch, 'channel');
-    chNodes = str2double(col(ch, 'node'));
-    chDirs = col(ch, 'direction');
+    chNames = column(ch, 'channel');
+    chNodes = str2double(column(ch, 'node'));
+    chDirs = column(ch, 'direction');
     if any(strcmp(ch.header, 'role'))
-        chRoles = lower(col(ch, 'role'));
+        chRoles = lower(column(ch, 'role'));
     else
         chRoles = repmat({'response'}, numel(chNames), 1);
     end
@@ -150,7 +150,7 @@ function test = loadTest(testDir)
     linesPath = fullfile(testDir, 'lines.csv');
     if exist(linesPath, 'file')
         ln = ods.readCsv(linesPath);
-        test.lines = [str2double(col(ln, 'node_a')), str2double(col(ln, 'node_b'))];
+        test.lines = [str2double(column(ln, 'node_a')), str2double(column(ln, 'node_b'))];
     end
 
     % --- excitation axis
@@ -201,7 +201,7 @@ function test = loadTest(testDir)
     test.nodeIsBase = nodeIsBase(:);
 end
 
-function c = col(tbl, name)
+function c = column(tbl, name)
 % Column of a readCsv table by (lower-case) header name, as an n x 1 cellstr.
     j = find(strcmp(tbl.header, name), 1);
     if isempty(j)
@@ -210,27 +210,27 @@ function c = col(tbl, name)
     c = tbl.cells(:, j);
 end
 
-function [data, names, fs] = loadTime(path, fsMeta)
-    [~, ~, ext] = fileparts(path);
+function [data, names, fs] = loadTime(filePath, fsMeta)
+    [~, ~, ext] = fileparts(filePath);
     fsFile = [];
     switch lower(ext)
         case '.mat'
-            s = loadMat(path);
+            s = loadMat(filePath);
             data = double(s.data);
             names = s.channels;
             if ischar(names), names = cellstr(names); end
             names = strtrim(names(:)');
             if isfield(s, 'fs'), fsFile = double(s.fs); end
         case '.csv'
-            checkSize(csvDataBytes(path), path);   % a text file cannot decompress: an estimate is enough
-            fid = fopen(path, 'r', 'n', 'UTF-8');   % header line only: the file may be large
+            checkSize(csvDataBytes(filePath), filePath);   % a text file cannot decompress: an estimate is enough
+            fid = fopen(filePath, 'r', 'n', 'UTF-8');   % header line only: the file may be large
             header = fgetl(fid);
             fclose(fid);
             if ~isempty(header) && double(header(1)) == 65279   % Excel "CSV UTF-8" BOM
                 header = header(2:end);
             end
             names = ods.splitCsvLine(header);
-            data = dlmread(path, ',', 1, 0);
+            data = dlmread(filePath, ',', 1, 0);
             data = data(:, 1:numel(names));  % dlmread can pad a trailing empty column
             if strcmpi(names{1}, 'time')
                 % Span over count, not 1/median(diff): printed times are rounded, so the
@@ -243,7 +243,7 @@ function [data, names, fs] = loadTime(path, fsMeta)
                 names = names(2:end);
             end
         otherwise
-            error('ods:loadTest', 'Unsupported time file %s (use .mat or .csv)', path);
+            error('ods:loadTest', 'Unsupported time file %s (use .mat or .csv)', filePath);
     end
     % test.json wins, so a user can correct a wrong rate without rewriting the time file.
     fs = fsMeta;
@@ -286,57 +286,57 @@ function name = checkTimeFile(name)
     end
 end
 
-function s = loadMat(path)
+function s = loadMat(filePath)
 % Load only data, channels and fs, after checking their classes and sizes as whos lists them.
-% load(path) would restore every variable in the file, and loading an object runs its class's
+% load(filePath) would restore every variable in the file, and loading an object runs its class's
 % loadobj (if that class is on the path); a crafted file could also declare huge arrays.
 % MATLAB's whos -file reads only the variable headers. GNU Octave lists a file by loading it, so
 % there the checks run after the file has been read; they still refuse what it contains.
     wanted = {'data', 'channels', 'fs'};
     whosOk = true;
     try
-        info = whos('-file', path);
+        varInfo = whos('-file', filePath);
     catch
         whosOk = false;   % the checks after load still apply
     end
     if whosOk
-        info = info(ismember({info.name}, wanted));
+        varInfo = varInfo(ismember({varInfo.name}, wanted));
         numeric = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', ...
             'int64', 'uint64', 'logical'};
         total = 0;
-        for k = 1:numel(info)
-            ok = any(strcmp(info(k).class, numeric)) || (strcmp(info(k).name, 'channels') && ...
-                any(strcmp(info(k).class, {'cell', 'char', 'string'})));
+        for k = 1:numel(varInfo)
+            ok = any(strcmp(varInfo(k).class, numeric)) || (strcmp(varInfo(k).name, 'channels') && ...
+                any(strcmp(varInfo(k).class, {'cell', 'char', 'string'})));
             if ~ok
-                error('ods:loadTest', '%s: variable "%s" has class %s', path, info(k).name, info(k).class);
+                error('ods:loadTest', '%s: variable "%s" has class %s', filePath, varInfo(k).name, varInfo(k).class);
             end
-            total = total + max(prod(info(k).size) * 8, info(k).bytes);   % data as double
+            total = total + max(prod(varInfo(k).size) * 8, varInfo(k).bytes);   % data as double
         end
-        checkSize(total, path);
-        wanted = {info.name};
+        checkSize(total, filePath);
+        wanted = {varInfo.name};
     end
     if ~any(strcmp(wanted, 'data')) || ~any(strcmp(wanted, 'channels'))
-        error('ods:loadTest', '%s must contain "data" and "channels"', path);
+        error('ods:loadTest', '%s must contain "data" and "channels"', filePath);
     end
-    s = load(path, wanted{:});
+    s = load(filePath, wanted{:});
     if ~isfield(s, 'data') || ~isfield(s, 'channels')
-        error('ods:loadTest', '%s must contain "data" and "channels"', path);
+        error('ods:loadTest', '%s must contain "data" and "channels"', filePath);
     end
     if isstring(s.channels), s.channels = cellstr(s.channels); end
     if ~(isnumeric(s.data) || islogical(s.data)) || ~(iscellstr(s.channels) || ischar(s.channels)) || ...
             (isfield(s, 'fs') && ~isnumeric(s.fs))
-        error('ods:loadTest', '%s: "data" and "fs" must be numeric and "channels" text', path);
+        error('ods:loadTest', '%s: "data" and "fs" must be numeric and "channels" text', filePath);
     end
 end
 
-function nbytes = csvDataBytes(path)
+function nbytes = csvDataBytes(filePath)
 % Estimated size of a time CSV as double: rows (file size / median line length) x columns.
     nbytes = 0;
-    fid = fopen(path, 'r');
+    fid = fopen(filePath, 'r');
     if fid < 0, return; end
     cleaner = onCleanup(@() fclose(fid));
-    info = dir(path);
-    if isempty(info), return; end
+    fileInfo = dir(filePath);
+    if isempty(fileInfo), return; end
     cap = 2^20;   % a file with no line breaks must not be read whole just to estimate its size
     header = fgets(fid, cap);
     lens = zeros(1, 0);
@@ -347,17 +347,17 @@ function nbytes = csvDataBytes(path)
     end
     if isempty(lens) || ~ischar(header), return; end
     lens = sort(lens);
-    rows = (info(1).bytes - numel(header)) / lens(floor(numel(lens) / 2) + 1);
+    rows = (fileInfo(1).bytes - numel(header)) / lens(floor(numel(lens) / 2) + 1);
     nbytes = rows * (sum(header == ',') + 1) * 8;
 end
 
-function checkSize(nbytes, path)
+function checkSize(nbytes, filePath)
 % Largest time-data array accepted (bytes as double): 8 GiB is ~1e9 samples, e.g. 64 channels
 % x 5120 Hz x 54 min. The same limit as Python's ods.io.MAX_TIME_DATA_BYTES; raise both if needed.
     maxBytes = 8 * 2^30;
     if nbytes > maxBytes
         error('ods:loadTest', '%s: time data would take %.3g GiB, above the %.3g GiB limit', ...
-            path, nbytes / 2^30, maxBytes / 2^30);
+            filePath, nbytes / 2^30, maxBytes / 2^30);
     end
 end
 

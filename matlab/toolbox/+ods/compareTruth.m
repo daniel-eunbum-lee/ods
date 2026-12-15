@@ -8,56 +8,56 @@ function tbl = compareTruth(res, truthPath)
     % and load() of a whole file would restore anything in it (an object runs its loadobj).
     vars = {'node_ids', 'nodeIds', 'fn', 'phi'};
     try
-        info = whos('-file', truthPath);
-        info = info(ismember({info.name}, vars));
-        vars = {info.name};
+        varInfo = whos('-file', truthPath);
+        varInfo = varInfo(ismember({varInfo.name}, vars));
+        vars = {varInfo.name};
         if ~all(ismember({'fn', 'phi'}, vars))
             error('ods:compareTruth', '%s must contain "fn" and "phi"', truthPath);
         end
-        for k = 1:numel(info)
-            if ~any(strcmp(info(k).class, {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', ...
+        for varNumber = 1:numel(varInfo)
+            if ~any(strcmp(varInfo(varNumber).class, {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', ...
                     'int32', 'uint32', 'int64', 'uint64', 'logical'}))
-                error('ods:compareTruth', '%s: variable "%s" has class %s', truthPath, info(k).name, info(k).class);
+                error('ods:compareTruth', '%s: variable "%s" has class %s', truthPath, varInfo(varNumber).name, varInfo(varNumber).class);
             end
         end
     catch err
         if strcmp(err.identifier, 'ods:compareTruth'), rethrow(err); end
         % whos -file failed (some Octave versions): load the names as given, never the whole file
     end
-    tr = load(truthPath, vars{:});
-    if ~isfield(tr, 'fn') || ~isfield(tr, 'phi') || ~isnumeric(tr.fn) || ~isnumeric(tr.phi)
+    truth = load(truthPath, vars{:});
+    if ~isfield(truth, 'fn') || ~isfield(truth, 'phi') || ~isnumeric(truth.fn) || ~isnumeric(truth.phi)
         error('ods:compareTruth', '%s must contain numeric "fn" and "phi"', truthPath);
     end
-    if isfield(tr, 'node_ids'), ids = tr.node_ids(:); else, ids = tr.nodeIds(:); end
-    t = res.test;
-    resp = t.responses;
-    hasControl = ~isempty(t.control);
+    if isfield(truth, 'node_ids'), ids = truth.node_ids(:); else, ids = truth.nodeIds(:); end
+    test = res.test;
+    resp = test.responses;
+    hasControl = ~isempty(test.control);
     if ~hasControl   % a field reference may sit on a node the model does not have
-        resp = resp(ismember(t.channelNodes(resp), ids));
+        resp = resp(ismember(test.channelNodes(resp), ids));
     end
     rows = zeros(numel(resp), 1);
     signs = zeros(numel(resp), 1);
     for m = 1:numel(resp)
         c = resp(m);
-        [~, a] = max(abs(t.channelDirs(c, :)));
-        rows(m) = 3 * (find(ids == t.channelNodes(c), 1) - 1) + a;
-        signs(m) = sign(t.channelDirs(c, a));
+        [~, a] = max(abs(test.channelDirs(c, :)));
+        rows(m) = 3 * (find(ids == test.channelNodes(c), 1) - 1) + a;
+        signs(m) = sign(test.channelDirs(c, a));
     end
-    fn = tr.fn(:);
+    fn = truth.fn(:);
     tbl = zeros(numel(res.peaks), 7);
     fprintf('\nPeak vs. nearest true mode, MAC on measured DOFs for each view of the ODS:\n');
     fprintf('%9s %9s %7s %8s %8s %7s %8s %7s\n', 'ODS f', 'true fn', 'df', 'MAC abs', 'MAC rel', ...
         'MAC el', 'MPC abs', 'coh w');
     for i = 1:numel(res.peaks)
-        p = res.peaks(i);
-        [~, j] = min(abs(fn - p.f));
-        phi = tr.phi(rows, j) .* signs;
-        k = p.index;
+        peak = res.peaks(i);
+        [~, j] = min(abs(fn - peak.f));
+        phi = truth.phi(rows, j) .* signs;
+        binIndex = peak.index;
         if hasControl
-            row = [p.f, fn(j), ods.mac(res.sp.T(k, resp), phi), ods.mac(res.disp(k, resp), phi), ...
-                ods.mac(res.dispEl(k, resp), res.rigidR * phi), p.mpc, p.coh];
+            row = [peak.f, fn(j), ods.mac(res.sp.T(binIndex, resp), phi), ods.mac(res.disp(binIndex, resp), phi), ...
+                ods.mac(res.dispEl(binIndex, resp), res.rigidR * phi), peak.mpc, peak.coh];
         else   % field data: absolute view only; the rel / el columns are NaN
-            row = [p.f, fn(j), ods.mac(res.sp.T(k, resp), phi), NaN, NaN, p.mpc, p.coh];
+            row = [peak.f, fn(j), ods.mac(res.sp.T(binIndex, resp), phi), NaN, NaN, peak.mpc, peak.coh];
         end
         tbl(i, :) = row;
         fprintf('%9.2f %9.2f %+7.2f %8.3f %8.3f %7.3f %8.3f %7.3f\n', row(1), row(2), row(1) - row(2), row(3:end));

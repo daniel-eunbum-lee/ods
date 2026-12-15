@@ -1,8 +1,8 @@
-function txt = readText(path)
+function txt = readText(filePath)
 %READTEXT Read a whole text file as UTF-8 into a char row vector.
-    fid = fopen(path, 'r', 'n', 'UTF-8');
+    fid = fopen(filePath, 'r', 'n', 'UTF-8');
     if fid < 0
-        error('ods:readText', 'Cannot open %s', path);
+        error('ods:readText', 'Cannot open %s', filePath);
     end
     cleaner = onCleanup(@() fclose(fid));
     txt = fread(fid, Inf, '*char')';

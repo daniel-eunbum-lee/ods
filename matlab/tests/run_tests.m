@@ -620,7 +620,7 @@ function testTransientFilter()
     check(max(abs(acc(mid) - a(mid))) < 1e-3, '50 Hz is in the pass band');
     v = [0 1 0 5 0 0 4 4 0 3 0 0];
     check(isequal(ods.findEvents(v, 10, 1), [4 7 10 2]), 'events largest first, plateau at its start');
-    check(isequal(ods.findEvents(v, 10, 3), [4 7 10]), 'events at least minSep apart');
+    check(isequal(ods.findEvents(v, 10, 3), [4 7 10]), 'events at least minSpacingSamples apart');
     check(isempty(ods.findEvents(zeros(1, 5), 3, 1)), 'no events in a flat line');
 end
 
@@ -748,8 +748,8 @@ function testTransientSvd()
     rng(0);
     [Q, ~] = qr(randn(30, 4), 0);
     x = (randn(2000, 4) .* [10 6 3 1.5]) * Q.' + 0.01 * randn(2000, 30);
-    [P, s, dirs, rank, rankAuto] = ods.svdProjector(x);
-    check(dirs == 30 && rank == 4 && rankAuto == 4, 'auto rank finds the four signal directions');
+    [P, s, nDirections, svdRank, rankAuto] = ods.svdProjector(x);
+    check(nDirections == 30 && svdRank == 4 && rankAuto == 4, 'auto rank finds the four signal directions');
     checkClose(P, P.', 0, 1e-12, 'P symmetric');
     checkClose(P * P, P, 0, 1e-12, 'P idempotent');
     checkClose(P * Q, Q, 0, 1e-3, 'signal directions kept');

@@ -493,7 +493,7 @@ whether the existing code complies.
 |---|---|---|---|---|---|---|---|
 | DSR-MNT-01 *(new)* | SYS-33 | *(Per change)* Function, variable, class and constant names shall follow [CODING_STANDARDS.md](../../CODING_STANDARDS.md) §3 "Names" and the naming row of the language binding in `CLAUDE.md` | #35 "popular and commonly adopted syntax" | I | Public-name inventory [rename-inventory.md](rename-inventory.md) (old → new, each row approved by the maintainer, D-35) and the DSR-MNT-05 search returning no stale names; review against the binding for internal names | Not implemented (#35 open) | — |
 | DSR-MNT-02 *(new)* | SYS-33 | *(Per change)* A name holding a physical quantity whose unit is not otherwise clear shall end in the binding's unit suffix (Python `_hz`, `_ms`, `_mm`, `_s`; MATLAB `Hz`, `Mm`, ...) | §3 and §5; units are the commonest review question | I | Public-name inventory [rename-inventory.md](rename-inventory.md) (old → new, each row approved by the maintainer, D-35) and the DSR-MNT-05 search returning no stale names; review for internal names | Not implemented (#35 open) | — |
-| DSR-MNT-03 *(new)* | SYS-33 | *(Per change)* Names shall not reuse built-in or standard-library function names | §3 | I, A | Review; linter where it reports it | Not implemented (#35 open) | — |
+| DSR-MNT-03 *(new)* | SYS-33 | *(Per change)* Names shall not reuse built-in or standard-library function names | §3 | I, A | Review; linter where it reports it. Recorded in #35 step 4: `uv run ruff check --select A src tests` (flake8-builtins rules) is clean, and an Octave `exist` scan of every assigned name and argument in `matlab/toolbox/+ods` finds only the loop indices `i`, `j` (kept, D-33) and the Octave-only functions `rows`, `test` and `columns`. Octave does not know MATLAB-only functions, so these were checked by hand: `pad`, `head` and `distance` were renamed; `order` (Control System Toolbox; also the Python argument name) is kept. MATLAB's own `exist` has not been run. Neither check runs in CI | Partly verified | — |
 | DSR-MNT-04 *(new)* | SYS-34 | *(Per change)* The header of every public function a change touches shall state units, array shapes and orientation, and the errors it raises | §4.1, §5, §9 | I | Review | Not implemented (#35 open) | — |
 | DSR-MNT-05 *(new)* | SYS-34 | *(Per change)* Comments, docstrings, `docs/`, `README` files and examples shall refer only to identifiers that exist (except `CHANGELOG.md`, the deprecation shims kept under DSR-MNT-10 and their warning text), in the same change that renames them | #35 "update annotations, descriptions, instructions" | I, A | Search of the repository for each old name | Not implemented | — |
 | DSR-MNT-06 *(new)* | SYS-35 | A public name (command-line option, Python function or argument, MATLAB function or name-value pair, output file, column or key, input-file column or key) shall change only with a `CHANGELOG.md` entry that maps each old name to the new one and a version bump (0.x: a breaking change bumps the minor version) | Downstream users and scripts break silently otherwise | I, T | `CHANGELOG.md`, `python/pyproject.toml`; the name pins `test_cli_options`, `test_result_fields`, `test_documented_function_signatures`, `test_truth_npz_keys`; `testPublicNames` (fail when an output key, CSV header, command-line option, result field or documented signature changes without the test being updated; MATLAB options and input-file names are not pinned) | Not implemented | — |
@@ -524,10 +524,10 @@ Counts: 41 system requirements, 148 detailed requirements.
 | Verified | 14 | 79 |
 | Verified (Py) | 10 | 27 |
 | Verified (Py), MATLAB gap | 1 | 8 |
-| Partly verified | 3 | 6 |
+| Partly verified | 3 | 7 |
 | Implemented, unverified | 5 | 7 |
 | In progress | 0 | 0 |
-| Not implemented | 8 | 21 |
+| Not implemented | 8 | 20 |
 
 ### 4.1 Needs with no requirement
 
@@ -547,12 +547,12 @@ decision (D-03, D-08). Weakly covered:
 
 | Detailed requirement | Why |
 |---|---|
-| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-01 to DSR-MNT-07, DSR-MNT-09, DSR-MNT-10, DSR-DOC-07 | Not implemented (21) |
+| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-01, DSR-MNT-02, DSR-MNT-04 to DSR-MNT-07, DSR-MNT-09, DSR-MNT-10, DSR-DOC-07 | Not implemented (20) |
 | DSR-PEAK-04 | 3 Hz rule has no isolating test |
 | DSR-IF-06 | No test for "Channels in time data but not in channels.csv" or "nodes missing from geometry.csv" (grep of both suites) |
 | DSR-FLD-11, DSR-DOC-04 | Need a demonstration (a MIMO example; a new user) |
 | DSR-PLAT-07, DSR-DOC-05, DSR-DOC-06 | Inspection not yet recorded in a pull request |
-| DSR-PEAK-02, DSR-PEAK-03, DSR-OUT-03, DSR-OUT-08, DSR-IF-07, DSR-CHK-08 | Partly verified |
+| DSR-PEAK-02, DSR-PEAK-03, DSR-OUT-03, DSR-OUT-08, DSR-IF-07, DSR-CHK-08, DSR-MNT-03 | Partly verified |
 
 **Known escapes from SYS-22 (D-18).** The memory limit applies to the size the input declares.
 These are outside it and accepted as known gaps (`docs/sqa.md` R12, §6):

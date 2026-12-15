@@ -15,9 +15,9 @@ function res = process(testDir, outDir, opts)
     if isfield(opts, 'title') && ~isempty(opts.title), name = opts.title; end
     files{end + 1} = ods.buildViewer(res, fullfile(outDir, 'ods_viewer.html'), name);
 
-    sp = res.sp;
+    spectra = res.sp;
     fprintf('%d channels, fs %g Hz, nfft %d (df %.3f Hz), %d averages, %.1f s\n', ...
-        numel(test.channelNames), test.fs, sp.nfft, sp.f(2), sp.nAvg, toc);
+        numel(test.channelNames), test.fs, spectra.nfft, spectra.f(2), spectra.nAvg, toc);
     if ~isempty(test.control) && numel(test.controls) > 1
         fprintf('%d controls (%s), phase reference %s\n', numel(test.controls), test.controlScheme, ...
             test.channelNames{test.control});
@@ -25,8 +25,8 @@ function res = process(testDir, outDir, opts)
     fprintf('%d peaks: %s Hz\n', numel(res.peaks), strjoin(arrayfun(@(p) sprintf('%.1f', p.f), ...
         res.peaks, 'UniformOutput', false), ', '));
     fprintf('  wrote %s\n', files{:});
-    truth = fullfile(testDir, 'truth.mat');
-    if exist(truth, 'file')
-        ods.compareTruth(res, truth);
+    truthPath = fullfile(testDir, 'truth.mat');
+    if exist(truthPath, 'file')
+        ods.compareTruth(res, truthPath);
     end
 end

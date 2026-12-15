@@ -1,19 +1,19 @@
-function idx = findEvents(v, nEvents, minSep)
-%FINDEVENTS Indices (1-based) of the nEvents largest local maxima of v, at least minSep apart.
-%   idx = ods.findEvents(v, nEvents, minSep)
+function eventSamples = findEvents(normMm, nEvents, minSpacingSamples)
+%FINDEVENTS Indices (1-based) of the nEvents largest local maxima of normMm, at least minSpacingSamples apart.
+%   eventSamples = ods.findEvents(normMm, nEvents, minSpacingSamples)   % normMm: N x 1 displacement norm, mm
 %   A local maximum is > its left neighbour and >= its right one (a plateau counts once, at its
-%   start). Candidates are taken largest first (ties: earlier first) and one closer than minSep
+%   start). Candidates are taken largest first (ties: earlier first) and one closer than minSpacingSamples
 %   samples to a kept event is skipped. The same rule as Python's ods.transient.find_events.
-    v = double(v(:));
-    idx = zeros(1, 0);
-    if numel(v) < 3 || nEvents < 1, return; end
-    k = (2:numel(v) - 1)';
-    cand = k(v(k) > v(k - 1) & v(k) >= v(k + 1) & v(k) > 0);
-    [~, o] = sort(-v(cand));   % sort is stable: equal values keep their (time) order
-    for i = cand(o)'
-        if all(abs(i - idx) >= minSep)
-            idx(end + 1) = i; %#ok<AGROW>
-            if numel(idx) == nEvents, break; end
+    normMm = double(normMm(:));
+    eventSamples = zeros(1, 0);
+    if numel(normMm) < 3 || nEvents < 1, return; end
+    interior = (2:numel(normMm) - 1)';
+    candidates = interior(normMm(interior) > normMm(interior - 1) & normMm(interior) >= normMm(interior + 1) & normMm(interior) > 0);
+    [~, byHeight] = sort(-normMm(candidates));   % sort is stable: equal values keep their (time) order
+    for candidate = candidates(byHeight)'
+        if all(abs(candidate - eventSamples) >= minSpacingSamples)
+            eventSamples(end + 1) = candidate; %#ok<AGROW>
+            if numel(eventSamples) == nEvents, break; end
         end
     end
 end

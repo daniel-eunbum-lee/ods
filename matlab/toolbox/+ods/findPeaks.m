@@ -1,9 +1,9 @@
-function peaks = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, power)
+function peakList = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, channelPower)
 %FINDPEAKS Pick ODS frequencies from the channel-norm of the absolute transmissibility.
-%   peaks = ods.findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, power)
-%     T, coh : nf x k (response channels only)
-%     power  : optional nf x k per-channel power replacing |T|^2 in the indicator and the
-%              coherence weights (field data passes the response ASDs); MPC still uses T
+%   peakList = ods.findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, channelPower)
+%     T, coh       : nf x k (response channels only)
+%     channelPower : optional nf x k per-channel power replacing |T|^2 in the indicator and the
+%                    coherence weights (field data passes the response ASDs); MPC still uses T
 %   Returns a struct array with fields index (1-based bin), f, indicatorDb, coh, mpc.
 %
 %   Absolute T is used deliberately: above an isolation frequency the unit is nearly
@@ -21,28 +21,28 @@ function peaks = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, 
     if nargin < 6, minCoh = 0.5; end
     if nargin < 7 || isempty(minSpacingHz), minSpacingHz = 3; end
 
-    if nargin < 8 || isempty(power)
-        power = abs(T) .^ 2;
+    if nargin < 8 || isempty(channelPower)
+        channelPower = abs(T) .^ 2;
     end
-    indDb = 20 * log10(max(sqrt(sum(power, 2)), 1e-12));
+    indicatorDb = 20 * log10(max(sqrt(sum(channelPower, 2)), 1e-12));
     inBand = f >= band(1) & f <= band(2);
     % Search the whole curve and keep in-band peaks afterwards (the inBand test below).
     % Masking out-of-band bins to -Inf would turn a band edge on a falling/rising slope
     % into a fake local maximum with infinite prominence.
-    x = indDb;
-    df = f(2) - f(1);
-    distance = max(1, round(minSpacingHz / df));
+    x = indicatorDb;
+    binSpacingHz = f(2) - f(1);
+    minDistanceBins = max(1, round(minSpacingHz / binSpacingHz));
 
-    pk = localMaxima(x);
-    pk = selectByDistance(x, pk, distance);
-    pk = pk(prominences(x, pk) >= prominenceDb);
+    peakBins = localMaxima(x);
+    peakBins = selectByDistance(x, peakBins, minDistanceBins);
+    peakBins = peakBins(prominences(x, peakBins) >= prominenceDb);
 
-    wCoh = sum(power .* coh, 2) ./ max(sum(power, 2), 1e-30);
-    peaks = struct('index', {}, 'f', {}, 'indicatorDb', {}, 'coh', {}, 'mpc', {});
-    for k = pk(:)'
-        if inBand(k) && wCoh(k) >= minCoh
-            peaks(end + 1) = struct('index', k, 'f', f(k), 'indicatorDb', indDb(k), ...
-                'coh', wCoh(k), 'mpc', ods.mpc(T(k, :))); %#ok<AGROW>
+    weightedCoh = sum(channelPower .* coh, 2) ./ max(sum(channelPower, 2), 1e-30);
+    peakList = struct('index', {}, 'f', {}, 'indicatorDb', {}, 'coh', {}, 'mpc', {});
+    for binIndex = peakBins(:)'
+        if inBand(binIndex) && weightedCoh(binIndex) >= minCoh
+            peakList(end + 1) = struct('index', binIndex, 'f', f(binIndex), 'indicatorDb', indicatorDb(binIndex), ...
+                'coh', weightedCoh(binIndex), 'mpc', ods.mpc(T(binIndex, :))); %#ok<AGROW>
         end
     end
 end
@@ -69,20 +69,20 @@ function pk = localMaxima(x)
     end
 end
 
-function keep = selectByDistance(x, pk, distance)
-% Remove peaks closer than `distance` samples to a higher peak (higher peaks win).
+function keep = selectByDistance(x, pk, minDistanceBins)
+% Remove peaks closer than minDistanceBins samples to a higher peak (higher peaks win).
     n = numel(pk);
     keepMask = true(n, 1);
     [~, order] = sort(x(pk), 'ascend');
     for j = order(end:-1:1)'
         if ~keepMask(j), continue; end
         k = j - 1;
-        while k >= 1 && pk(j) - pk(k) < distance
+        while k >= 1 && pk(j) - pk(k) < minDistanceBins
             keepMask(k) = false;
             k = k - 1;
         end
         k = j + 1;
-        while k <= n && pk(k) - pk(j) < distance
+        while k <= n && pk(k) - pk(j) < minDistanceBins
             keepMask(k) = false;
             k = k + 1;
         end
