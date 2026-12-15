@@ -33,16 +33,16 @@ def compute_spectra(data: np.ndarray, control: int, fs: float, nfft: int, overla
     """
     if not 0 <= overlap < 1:
         raise ValueError("overlap must be in [0, 1)")
-    n = data.shape[0]
-    if n < nfft:
-        raise ValueError(f"Record ({n} samples) shorter than nfft ({nfft}); lower the resolution")
+    n_samples = data.shape[0]
+    if n_samples < nfft:
+        raise ValueError(f"Record ({n_samples} samples) shorter than nfft ({nfft}); lower the resolution")
     x = np.asarray(data, dtype=float).T  # (nch, N)
     b = x[control][None, :]
-    kw = dict(fs=fs, window="hann", nperseg=nfft, noverlap=int(nfft * overlap), detrend="constant", axis=-1)
+    welch_kwargs = dict(fs=fs, window="hann", nperseg=nfft, noverlap=int(nfft * overlap), detrend="constant", axis=-1)
 
     # scipy's csd(x, y) = E[conj(X) Y], so csd(b, x) is G_bx as needed for H1.
-    f, Gbx = scipy.signal.csd(b, x, **kw)  # broadcasts b against every channel
-    _, Gxx = scipy.signal.welch(x, **kw)
+    f, Gbx = scipy.signal.csd(b, x, **welch_kwargs)  # broadcasts b against every channel
+    _, Gxx = scipy.signal.welch(x, **welch_kwargs)
     Gbb = Gxx[control]
 
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -51,8 +51,8 @@ def compute_spectra(data: np.ndarray, control: int, fs: float, nfft: int, overla
     T = np.nan_to_num(T)
     coh = np.clip(np.nan_to_num(coh), 0.0, 1.0)
 
-    step = nfft - int(nfft * overlap)
-    n_avg = 1 + (n - nfft) // step
+    hop_samples = nfft - int(nfft * overlap)
+    n_avg = 1 + (n_samples - nfft) // hop_samples
     return Spectra(f=f, T=T.T, coh=coh.T, Gbb=Gbb, Gxx=Gxx.T, nfft=nfft, n_avg=n_avg)
 
 
@@ -64,11 +64,11 @@ def combine_controls(Gxx: np.ndarray, controls: np.ndarray, gains: np.ndarray, s
     line, as controllers do with several control channels. One control: its ASD / g^2.
     ``Gxx`` is (nf, nch).
     """
-    G = Gxx[:, controls] / np.asarray(gains, dtype=float)[None, :] ** 2
-    if G.shape[1] == 1:
-        return G[:, 0]
+    G_table = Gxx[:, controls] / np.asarray(gains, dtype=float)[None, :] ** 2
+    if G_table.shape[1] == 1:
+        return G_table[:, 0]
     if scheme == "average":
-        return G.mean(axis=1)
+        return G_table.mean(axis=1)
     if scheme == "max":
-        return G.max(axis=1)
+        return G_table.max(axis=1)
     raise ValueError(f"Unknown control_scheme {scheme!r}")
