@@ -16,7 +16,7 @@ function varargout = run_tests(mode)
         @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, @testTransientSvd, ...
-        @testSharedCases, @testEndToEndSynthetic};
+        @testSharedCases, @testEndToEndSynthetic, @testPublicNames};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
     if nargin > 0
         if strcmp(mode, 'names')
@@ -954,4 +954,62 @@ function testEndToEndSynthetic()
     check(isempty(strfind(html, '/*__ODS_DATA__*/')), 'placeholder replaced'); %#ok<STREMP>
     check(~isempty(strfind(html, '"rigidR"')), 'viewer data embedded'); %#ok<STREMP>
     rmdir(d, 's');
+end
+
+function testPublicNames()
+    % Characterization test: pins today's public names (issue #35), not correct behaviour; Python:
+    % tests/test_public_names.py. A rename changes a list here on purpose, in the same commit
+    % (docs/se/rename-inventory.md). Through 0.7.x result structs and MAT files keep the old
+    % names beside the new ones, so both stay in the lists (D-15, D-19, D-26, D-29).
+    here = fileparts(mfilename('fullpath'));
+    data = fullfile(here, '..', '..', 'testdata', 'data');
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    opts = struct('df', 4, 'band', [20 450]);
+
+    test = ods.loadTest(fullfile(data, 'parity'));
+    checkNames(test, {'channelDirs', 'channelNames', 'channelNodes', 'control', 'controlScheme', 'controls', ...
+        'data', 'excitation', 'fs', 'lines', 'nodeIds', 'nodeIsBase', 'nodeXyz', 'reference', 'responses', 'units'}, 'test');
+    res = ods.runPipeline(test, opts);
+    spectral = {'Gctrl', 'Tel', 'Trel', 'band', 'ctrlScale', 'disp', 'dispEl', 'peaks', 'rigidR', 'sp', 'test'};
+    checkNames(res, spectral, 'spectral result');
+    checkNames(res.sp, {'Gbb', 'Gxx', 'T', 'coh', 'f', 'nAvg', 'nfft'}, 'spectra');
+    checkNames(res.peaks, {'coh', 'f', 'index', 'indicatorDb', 'mpc'}, 'peaks');
+    matField = {'Gbb', 'Gxx', 'T', 'channel_dirs', 'channel_nodes', 'channels', 'coherence', 'disp_mm_per_unit', ...
+        'f', 'fs', 'n_avg', 'nfft', 'peak_coh_weighted', 'peak_f', 'peak_index', 'peak_mpc_abs', ...
+        'peak_shapes_mm_per_unit', 'reference_channel', 'reference_role'};
+    matControl = [matField, {'Gctrl', 'T_elastic', 'T_rel', 'control_channels', 'control_scheme', 'ctrl_scale', ...
+        'disp_elastic_mm_per_unit', 'peak_shapes_elastic_mm_per_unit', 'rigid_R'}];
+    ods.exportResults(res, fullfile(d, 'control'));
+    checkNames(load(fullfile(d, 'control', 'ods_results.mat')), matControl, 'ods_results.mat (control)');
+
+    res = ods.runPipeline(ods.loadTest(fullfile(data, 'parity-field')), opts);
+    checkNames(res, spectral, 'field spectral result');
+    ods.exportResults(res, fullfile(d, 'field'));
+    checkNames(load(fullfile(d, 'field', 'ods_results.mat')), matField, 'ods_results.mat (field)');
+
+    res = ods.runTransient(shockTest(), struct());
+    checkNames(res, {'acc', 'accEl', 'accRaw', 'accRel', 'baseline', 'disp', 'dispEl', 'dispRaw', 'dispRel', ...
+        'eventView', 'events', 'eventsRaw', 'eventsSvd', 'hp', 'lp', 'minSpacing', 'rigidR', 'svd', 'svdDirs', ...
+        'svdNoise', 'svdRank', 'svdRankAuto', 'svdS', 't', 'tableAcc', 'tableDisp', 'test', 'window'}, 'transient result');
+    checkNames(res.events, {'channel', 'index', 'normMm', 't'}, 'events');
+    ods.exportTransient(res, fullfile(d, 'shock'));
+    checkNames(load(fullfile(d, 'shock', 'transient_results.mat')), {'acc', 'acc_elastic', 'acc_rel', 'baseline', ...
+        'channel_dirs', 'channel_nodes', 'channels', 'control_channels', 'disp_elastic_mm', 'disp_mm', 'disp_rel_mm', ...
+        'event_channel', 'event_index', 'event_norm_mm', 'event_t', 'event_view', 'fs', 'hp', 'lp', 'min_spacing', ...
+        'reference_role', 'rigid_R', 'svd', 'svd_dirs', 'svd_noise', 'svd_rank', 'svd_rank_auto', 'svd_s', 't', ...
+        't0', 't1', 'table_acc', 'table_disp_mm', 'units'}, 'transient_results.mat');
+
+    checkNames(ods.synthBoxModel(), {'K', 'M', 'baseIds', 'baseXyz', 'coords', 'lines', 'nodeIds', ...
+        'rigidCutoffHz', 'zetaElastic', 'zetaRigid'}, 'synthetic model');
+end
+
+function checkNames(s, expected, what)
+    % The field names of struct s are exactly the expected ones, in any order.
+    actual = sort(fieldnames(s));
+    expected = sort(expected(:));
+    extra = setdiff(actual, expected);
+    missing = setdiff(expected, actual);
+    check(isempty(extra) && isempty(missing), '%s names: unexpected {%s}, missing {%s}', what, ...
+        strjoin(extra(:)', ' '), strjoin(missing(:)', ' '));
 end
