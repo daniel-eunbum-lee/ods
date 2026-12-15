@@ -15,6 +15,7 @@ change rule in [requirements.md](requirements.md#1-conventions) (D-20).
 | [conops.md](conops.md) | Concept of operations: scope, non-goals, users, scenarios, inputs and outputs, constraints | Accepted (D-21) |
 | [requirements.md](requirements.md) | System requirements (SYS-nn, tracing to needs) and detailed requirements (DSR-xxx, each with one SYS parent and its verification); gap report; mapping from R1–R19. The verification matrix of record (D-20) | Accepted (D-16, D-18) |
 | [decisions.md](decisions.md) | Decision log (D-xx) | Maintained |
+| [rename-inventory.md](rename-inventory.md) | Approved old → new names for issue #35 and the rules behind them; the verification artifact for DSR-MNT-01, DSR-MNT-02 and DSR-MNT-09 | Accepted (D-35) |
 
 ## How the documents relate
 

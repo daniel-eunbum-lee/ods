@@ -33,13 +33,14 @@ maintainer or a colleague user processing their own data.
 | N-17 | Public users | need to install the tool and see it work on example data from the documentation alone, so that they can evaluate it before preparing their own data | README "Quick start"; `ods synth`; `docs/demo/` | Accepted (D-09) |
 | N-18 | Maintainer | needs the code and its documentation to be readable and reviewable by a person, so that changes can be checked and the tool can be maintained and handed on | Issue #35; `CODING_STANDARDS.md` | Accepted (D-09) |
 
-### Candidate need (not accepted)
+### Candidate needs (not accepted)
 
 | ID | Stakeholder | Need | Source | Status |
 |---|---|---|---|---|
 | N-C1 | Test engineer | needs one combined, axis-independent operating deflection shape from a test in which several shakers or axes are driven at the same time (MIMO), instead of separate results per axis, so that the unit's motion can be seen as a whole | Issue #33; scope clarified by the maintainer as true multi-shaker MIMO (D-03) | **Candidate: not accepted.** Literature survey pending; needs multi-reference processing, which `ods` does not have (one phase reference per run, `docs/method.md`, "Assumptions and limits"). Until a method for several measured inputs in various directions exists, a MIMO test is treated as field data (N-06, N-19), D-08 |
+| N-C2 | Test engineer, reader of results | needs displacement shown in the units their organization works in (for example inches, mils, or velocity in ips) in the viewer and CSV tables, so that results can be compared with their specifications without hand conversion | Maintainer, during the #35 inventory review | **Candidate: not accepted.** Under D-34 code, results and NPZ/MAT files keep fixed units (displacement in mm); only the viewer and CSV tables would convert. Velocity is not computed today, so ips would be a new output |
 
-N-C1 is listed so it is not lost. It gets no requirements until it is accepted.
+Candidate needs are listed so they are not lost. They get no requirements until they are accepted.
 
 ## Measures of effectiveness
 
