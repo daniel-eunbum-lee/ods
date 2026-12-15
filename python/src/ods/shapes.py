@@ -8,15 +8,20 @@ import numpy as np
 import scipy.signal
 
 from . import G0
+from ._compat import renamed_fields
 
 
+@renamed_fields(index="bin_index", coh="coh_weighted")  # old names, through 0.7.x (issue #35)
 @dataclass
 class Peak:
-    index: int  # frequency bin
+    """One spectral peak picked from the transmissibility indicator."""
+
+    bin_index: int  # frequency bin
     f: float  # Hz
     indicator_db: float  # channel-norm of absolute transmissibility, dB (field data: summed ASD, dB re 1 unit^2/Hz)
-    coh: float  # |T|^2-weighted mean coherence over response channels at this bin
+    coh_weighted: float  # |T|^2-weighted mean coherence over response channels at this bin
     mpc: float  # modal phase collinearity of the absolute shape, 1 = real (standing)
+
 
 
 def relative_transmissibility(
@@ -76,7 +81,7 @@ def find_peaks(
     f: np.ndarray,
     T: np.ndarray,
     coh: np.ndarray,
-    band: tuple[float, float],
+    band_hz: tuple[float, float],
     prominence_db: float = 3.0,
     min_coh: float = 0.5,
     min_spacing_hz: float = 3.0,
@@ -100,7 +105,7 @@ def find_peaks(
     channel_power = np.abs(T) ** 2 if channel_power is None else np.asarray(channel_power, dtype=float)
     indicator = np.sqrt(channel_power.sum(axis=1))
     indicator_db = 20 * np.log10(np.maximum(indicator, 1e-12))
-    in_band = (f >= band[0]) & (f <= band[1])
+    in_band = (f >= band_hz[0]) & (f <= band_hz[1])
     bin_spacing_hz = f[1] - f[0]
     # Search the whole curve and keep in-band peaks afterwards. Masking out-of-band bins to
     # -inf instead would turn a band edge on a falling/rising slope into a fake local maximum

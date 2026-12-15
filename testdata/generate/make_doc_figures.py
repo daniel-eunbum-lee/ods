@@ -70,25 +70,25 @@ def _compute() -> dict:
         sim = simulate_shock(model)
         write_test(d, model, sim)
         test = load_test(d)
-        raw = run_transient(test, hp=HP, svd=False)
-        res = run_transient(test, hp=HP)
+        raw = run_transient(test, highpass_hz=HP, svd=False)
+        res = run_transient(test, highpass_hz=HP)
     resp = test.responses
-    truth = sim["shock"]["u_rel"] @ res.rigid_R.T  # (N, nresp) elastic truth
+    truth = sim["shock"]["u_rel"] @ res.rigid_projector.T  # (N, nresp) elastic truth
     j = int(np.argmax(np.abs(truth).max(axis=0)))  # the channel with the largest elastic motion
-    s = res.svd_s[: res.svd_dirs]
-    tau = gavish_donoho_omega(res.svd_dirs / res.t.size) * float(np.median(s))
+    s = res.svd_singular_values[: res.svd_n_directions]
+    tau = gavish_donoho_omega(res.svd_n_directions / res.t.size) * float(np.median(s))
     return {
         "s": s / s[0],
         "tau": tau / s[0],
         "rank": res.svd_rank,
-        "dirs": res.svd_dirs,
+        "dirs": res.svd_n_directions,
         "t": res.t,
         "truth": truth[:, j] * 1e3,  # um
-        "raw": raw.disp_el[:, resp[j]] * 1e3,
-        "svd": res.disp_el[:, resp[j]] * 1e3,
+        "raw": raw.disp_elastic_mm[:, resp[j]] * 1e3,
+        "svd": res.disp_elastic_mm[:, resp[j]] * 1e3,
         "channel": test.channel_names[resp[j]],
-        "mac_raw": min(mac(raw.disp_el[e.index, resp], truth[e.index]) for e in raw.events[:3]),
-        "mac_svd": min(mac(res.disp_el[e.index, resp], truth[e.index]) for e in res.events[:3]),
+        "mac_raw": min(mac(raw.disp_elastic_mm[e.sample_index, resp], truth[e.sample_index]) for e in raw.events[:3]),
+        "mac_svd": min(mac(res.disp_elastic_mm[e.sample_index, resp], truth[e.sample_index]) for e in res.events[:3]),
     }
 
 

@@ -19,7 +19,7 @@ from ods.synth import build_box_model, simulate, write_test
 def good(tmp_path_factory) -> Path:
     d = tmp_path_factory.mktemp("validation") / "good"
     model = build_box_model()
-    write_test(d, model, simulate(model, "Z", fs=1024.0, duration=4.0, seed=5), fmt="npz")
+    write_test(d, model, simulate(model, "Z", fs=1024.0, duration_s=4.0, seed=5), fmt="npz")
     return d
 
 

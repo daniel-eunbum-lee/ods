@@ -42,7 +42,7 @@ class BoxModel:
     """Lumped-mass model. Coordinates in m, masses in kg, stiffness in N/m."""
 
     node_ids: list[int]
-    coords: np.ndarray  # (n, 3)
+    node_xyz_m: np.ndarray  # (n, 3)
     M: np.ndarray  # (3n, 3n)
     K: np.ndarray  # (3n, 3n)
     lines: list[tuple[int, int]]  # node-id pairs, for display only
@@ -84,7 +84,7 @@ def build_box_model() -> BoxModel:
     """Build the default 9-node box-on-isolators model."""
     box_x_m, box_y_m, box_z_m = 0.30, 0.20, 0.15
     corners = [(0, 0, 0), (box_x_m, 0, 0), (box_x_m, box_y_m, 0), (0, box_y_m, 0)]
-    coords = np.array(corners + [(x, y, box_z_m) for x, y, _ in corners] + [(box_x_m / 2, box_y_m / 2, box_z_m)], dtype=float)
+    node_xyz_m = np.array(corners + [(x, y, box_z_m) for x, y, _ in corners] + [(box_x_m / 2, box_y_m / 2, box_z_m)], dtype=float)
     node_ids = list(range(1, 10))
     n = len(node_ids)
 
@@ -98,7 +98,7 @@ def build_box_model() -> BoxModel:
     edges = [(1, 2), (2, 3), (3, 4), (4, 1), (5, 6), (6, 7), (7, 8), (8, 5), (1, 5), (2, 6), (3, 7), (4, 8)]
     diagonals = [(1, 3), (5, 7), (1, 6), (2, 7), (3, 8), (4, 5)]  # one per face
     for a, b in edges + diagonals:
-        _add_bar_spring(K, a - 1, b - 1, coords[a - 1], coords[b - 1], k_bar_n_per_m)
+        _add_bar_spring(K, a - 1, b - 1, node_xyz_m[a - 1], node_xyz_m[b - 1], k_bar_n_per_m)
 
     # Isolators: grounded to the table, so they act on motion relative to the base.
     k_iso_n_per_m = (5.0e4, 5.0e4, 1.2e5)
@@ -110,10 +110,10 @@ def build_box_model() -> BoxModel:
         _add_bushing(K, 8, c - 1, (2.0e6, 2.0e6, 1.5e5))
 
     isolator_height_m = 0.03
-    base_nodes = {101 + i: coords[i] - np.array([0, 0, isolator_height_m]) for i in range(4)}
+    base_nodes = {101 + i: node_xyz_m[i] - np.array([0, 0, isolator_height_m]) for i in range(4)}
     lines = edges + [(5, 9), (6, 9), (7, 9), (8, 9)] + [(101 + i, 1 + i) for i in range(4)]
     lines += [(101, 102), (102, 103), (103, 104), (104, 101)]
-    return BoxModel(node_ids, coords, M, K, lines, base_nodes)
+    return BoxModel(node_ids, node_xyz_m, M, K, lines, base_nodes)
 
 
 def influence_vector(n_nodes: int, axis: np.ndarray) -> np.ndarray:
@@ -165,7 +165,7 @@ def simulate(
     model: BoxModel,
     axis_name: str = "Z",
     fs: float = 5120.0,
-    duration: float = 60.0,
+    duration_s: float = 60.0,
     noise_asd: float = 1e-6,
     seed: int = 1,
 ) -> dict:
@@ -177,7 +177,7 @@ def simulate(
     """
     rng = np.random.default_rng(seed)
     axis = AXES[axis_name]
-    n_samples = int(round(fs * duration))
+    n_samples = int(round(fs * duration_s))
     n_samples += n_samples % 2
     f = np.fft.rfftfreq(n_samples, 1 / fs)
 
@@ -225,10 +225,10 @@ def simulate_shock(
     model: BoxModel,
     axis_name: str = "Z",
     fs: float = 5120.0,
-    duration: float = 1.0,
+    duration_s: float = 1.0,
     pulse_ms: float = 11.0,
-    peak: float = 20.0,
-    start: float = 0.1,
+    peak_g: float = 20.0,
+    start_s: float = 0.1,
     noise_asd: float = 1e-8,
     seed: int = 1,
 ) -> dict:
@@ -236,19 +236,19 @@ def simulate_shock(
 
     The response is the product of the pulse spectrum and T(f) on an FFT four times the record
     length, so the causal response has decayed long before it would wrap round; the record is
-    then cut to ``duration`` (a real record ends while the unit may still ring, too). The truth
+    then cut to ``duration_s`` (a real record ends while the unit may still ring, too). The truth
     is the displacement relative to the table of every DOF, mm, from the modal formula
     Z(w) = -sum_n phi_n Gamma_n / (w_n^2 - w^2 + 2j zeta_n w_n w) * A_b(w), which is finite at DC
     (the static deflection), so it needs no integration and no filter.
     """
     rng = np.random.default_rng(seed)
     axis = AXES[axis_name]
-    n_samples = int(round(fs * duration))
-    if not (start >= 0 and pulse_ms > 0 and start + pulse_ms / 1e3 < duration):
+    n_samples = int(round(fs * duration_s))
+    if not (start_s >= 0 and pulse_ms > 0 and start_s + pulse_ms / 1e3 < duration_s):
         raise ValueError("The pulse must start at or after 0 s and end before the record does")
     nfft = 4 * n_samples
     t_full = np.arange(nfft) / fs
-    base_accel_full_g = half_sine(t_full, start, pulse_ms / 1e3, peak)
+    base_accel_full_g = half_sine(t_full, start_s, pulse_ms / 1e3, peak_g)
     B = np.fft.rfft(base_accel_full_g)
     f = np.fft.rfftfreq(nfft, 1 / fs)
     w = 2 * np.pi * f
@@ -279,7 +279,7 @@ def simulate_shock(
         "channels": channels,
         "modes": modes,
         "grms_input": float(np.std(base_accel_full_g[:n_samples])),
-        "shock": {"t": t_full[:n_samples], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak": peak, "start": start},
+        "shock": {"t": t_full[:n_samples], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak_g": peak_g, "start_s": start_s},
     }
 
 
@@ -324,7 +324,7 @@ def write_test(out_dir: Path, model: BoxModel, sim: dict, fmt: str = "npz") -> N
     table_centre = np.mean(list(model.base_nodes.values()), axis=0)
     with open(out_dir / "geometry.csv", "w") as fh:
         fh.write("node,x,y,z,base\n")
-        for node_id, xyz in zip(model.node_ids, model.coords):
+        for node_id, xyz in zip(model.node_ids, model.node_xyz_m):
             fh.write(f"{node_id},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},0\n")
         for node_id, xyz in model.base_nodes.items():
             fh.write(f"{node_id},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},1\n")

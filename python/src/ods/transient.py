@@ -3,8 +3,8 @@
 The frequency-domain pipeline assumes stationary data. A shock is one event, so instead of
 spectra this module filters and integrates the time histories and keeps them as time series:
 
-1. crop to a window [t0, t1) that holds the event with quiet time on both sides;
-2. subtract each channel's mean over the first ``baseline`` seconds (accelerometer offset,
+1. crop to a window [start_s, end_s) that holds the event with quiet time on both sides;
+2. subtract each channel's mean over the first ``baseline_s`` seconds (accelerometer offset,
    which would otherwise integrate into a parabola);
 3. taper 2 % per end with a raised cosine and zero-pad to a power of two >= 2N, so the
    circular FFT neither steps at the ends nor wraps the response onto itself;
@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from . import G0
+from ._compat import renamed_fields, renamed_kwargs
 from .io import MAX_TIME_DATA_BYTES, TestData
 from .pipeline import check_reference_signals, control_gains, csv_cell
 from .shapes import rigid_body_projector
@@ -46,49 +47,75 @@ SVD_NULL_RTOL = 1e-6
 SVD_MIN_DIRECTIONS = 10  # with fewer non-null directions the median-based automatic rank is unreliable
 
 
+@renamed_fields(index="sample_index")  # old name, through 0.7.x (issue #35)
 @dataclass
 class Event:
-    index: int  # sample index within the window
+    """One picked event: an instant of largest event-view displacement."""
+
+    sample_index: int  # sample index within the window
     t: float  # s, on the record's time axis
     norm_mm: float  # channel norm of the event-view displacement over the response channels, mm
     channel: int  # column with the largest |displacement| at this instant
 
 
+
+@renamed_fields(  # old names, through 0.7.x (issue #35)
+    window="window_s",
+    hp="highpass_hz",
+    lp="lowpass_hz",
+    baseline="baseline_s",
+    disp="disp_mm",
+    disp_rel="disp_rel_mm",
+    acc_el="acc_elastic",
+    disp_el="disp_elastic_mm",
+    table_disp="table_disp_mm",
+    rigid_R="rigid_projector",
+    min_spacing="min_spacing_s",
+    svd="svd_applied",
+    svd_dirs="svd_n_directions",
+    svd_s="svd_singular_values",
+    disp_raw="disp_raw_mm",
+)
 @dataclass
 class TransientResults:
+    """What ``run_transient`` returns: filtered acceleration (test units) and displacement (mm) in
+    each view, the events, the settings used and the SVD noise removal. Old field names work
+    through 0.7.x with a DeprecationWarning."""
+
     test: TestData
     t: np.ndarray  # (N,) s, on the record's time axis
-    window: tuple[float, float]  # (t0, t1) s, as cropped
-    hp: float  # high-pass corner, Hz
-    lp: float | None  # low-pass corner, Hz (None: none)
-    baseline: float  # s used for offset removal (0: none)
+    window_s: tuple[float, float]  # (start, end) s, as cropped
+    highpass_hz: float  # high-pass corner, Hz
+    lowpass_hz: float | None  # low-pass corner, Hz (None: none)
+    baseline_s: float  # s used for offset removal (0: none)
     # Filtered acceleration (test units) and displacement (mm), (N, nch). Absolute view.
     acc: np.ndarray
-    disp: np.ndarray
+    disp_mm: np.ndarray
     # Relative to the table and elastic (rigid-body removed); None without a control (field data).
     acc_rel: np.ndarray | None
-    disp_rel: np.ndarray | None
-    acc_el: np.ndarray | None
-    disp_el: np.ndarray | None
+    disp_rel_mm: np.ndarray | None
+    acc_elastic: np.ndarray | None
+    disp_elastic_mm: np.ndarray | None
     table_acc: np.ndarray | None  # (N,) gain-corrected table acceleration along e (test units)
-    table_disp: np.ndarray | None  # (N,) its displacement, mm
-    rigid_R: np.ndarray | None  # (nresp, nresp) rigid-body removal projector
+    table_disp_mm: np.ndarray | None  # (N,) its displacement, mm
+    rigid_projector: np.ndarray | None  # (nresp, nresp) R: rigid-body removal projector over the response channels
     events: list[Event]
-    min_spacing: float  # s
-    # SVD noise removal (step 5). The noise matrix is computed even with svd=False, so the viewer
-    # can switch the cleaning on; the arrays above hold whichever state ``svd`` names.
-    svd: bool = False
+    min_spacing_s: float  # s
+    # SVD noise removal (step 5). The noise matrix is computed even with svd_applied=False, so the
+    # viewer can switch the cleaning on; the arrays above hold whichever state ``svd_applied`` names.
+    svd_applied: bool = False
     svd_rank: int = 0  # directions kept (the automatic rank unless overridden)
     svd_rank_auto: int = 0  # the Gavish-Donoho rank
-    svd_dirs: int = 0  # non-null directions k the rank was chosen from
-    svd_s: np.ndarray | None = None  # singular values of the event-view acceleration (test units)
+    svd_n_directions: int = 0  # non-null directions k the rank was chosen from
+    svd_singular_values: np.ndarray | None = None  # singular values of the event-view acceleration (test units)
     svd_noise: np.ndarray | None = None  # (nresp, nresp) N: view_clean[:, resp] = view[:, resp] - view[:, resp] @ N
     events_raw: list[Event] | None = None  # the events without SVD cleaning, and ...
-    events_svd: list[Event] | None = None  # ... with it, whichever ``svd`` says (for the viewer's toggle)
-    # Absolute acceleration and displacement before the cleaning (svd=True only; else acc/disp are
-    # raw already). The cleaning is a projection, so they cannot be rebuilt; the viewer embeds these.
+    events_svd: list[Event] | None = None  # ... with it, whichever ``svd_applied`` says (for the viewer's toggle)
+    # Absolute acceleration and displacement before the cleaning (svd_applied only; else acc and
+    # disp_mm are raw already). The cleaning is a projection, so they cannot be rebuilt; the viewer embeds these.
     acc_raw: np.ndarray | None = None
-    disp_raw: np.ndarray | None = None
+    disp_raw_mm: np.ndarray | None = None
+
 
     @property
     def event_view(self) -> str:
@@ -244,51 +271,61 @@ def find_events(norm_mm: np.ndarray, n_events: int, min_spacing_samples: int) ->
     return kept
 
 
-def _window_indices(n_record_samples: int, fs: float, t0: float | None, t1: float | None) -> tuple[int, int]:
+def _window_indices(n_record_samples: int, fs: float, start_s: float | None, end_s: float | None) -> tuple[int, int]:
     record_s = n_record_samples / fs
-    t0 = 0.0 if t0 is None else float(t0)
-    t1 = record_s if t1 is None else float(t1)
-    if not (np.isfinite(t0) and np.isfinite(t1) and 0.0 <= t0 < t1 <= record_s + 0.5 / fs):
-        raise ValueError(f"Window must satisfy 0 <= t0 < t1 <= {record_s:g} s (record length), got t0={t0!r}, t1={t1!r}")
-    start_sample = int(np.floor(t0 * fs + 0.5))
-    end_sample = min(n_record_samples, int(np.floor(t1 * fs + 0.5)))
+    start_s = 0.0 if start_s is None else float(start_s)
+    end_s = record_s if end_s is None else float(end_s)
+    if not (np.isfinite(start_s) and np.isfinite(end_s) and 0.0 <= start_s < end_s <= record_s + 0.5 / fs):
+        raise ValueError(
+            f"Window must satisfy 0 <= start_s < end_s <= {record_s:g} s (record length), got start_s={start_s!r}, end_s={end_s!r}"
+        )
+    start_sample = int(np.floor(start_s * fs + 0.5))
+    end_sample = min(n_record_samples, int(np.floor(end_s * fs + 0.5)))
     if end_sample - start_sample < MIN_WINDOW_SAMPLES:
         raise ValueError(f"Window holds {end_sample - start_sample} samples; at least {MIN_WINDOW_SAMPLES} are needed")
     return start_sample, end_sample
 
 
+@renamed_kwargs(t0="start_s", t1="end_s", hp="highpass_hz", lp="lowpass_hz", baseline="baseline_s", min_spacing="min_spacing_s")
 def run_transient(
     test: TestData,
-    t0: float | None = None,
-    t1: float | None = None,
-    hp: float = 5.0,
-    lp: float | None = None,
-    baseline: float | None = None,
+    start_s: float | None = None,
+    end_s: float | None = None,
+    highpass_hz: float = 5.0,
+    lowpass_hz: float | None = None,
+    baseline_s: float | None = None,
     n_events: int = 5,
-    min_spacing: float = 0.01,
+    min_spacing_s: float = 0.01,
     svd: bool = True,
     svd_rank: int | None = None,
 ) -> TransientResults:
-    """Time-domain ODS of ``test`` over [t0, t1) s. See the module docstring for the method.
+    """Time-domain ODS of ``test`` over [start_s, end_s) s. See the module docstring for the method.
 
-    ``baseline`` (s) defaults to 5 % of the window; 0 skips offset removal. Events are picked
+    ``baseline_s`` (s) defaults to 5 % of the window; 0 skips offset removal. Events are picked
     from the elastic displacement with a control, else from the absolute displacement.
     ``svd`` removes spatially incoherent noise (step 5); ``svd_rank`` overrides its automatic rank.
+    Times are in s on the record's time axis and corners in Hz; the result's arrays are (N, nch).
+
+    Raises ``ValueError`` for a corner outside (0, fs/2) or ``lowpass_hz`` not above ``highpass_hz``,
+    a window outside the record or under 64 samples, a ``baseline_s`` outside [0, window length], a negative ``min_spacing_s``,
+    a bad ``n_events``, ``svd`` or ``svd_rank``, or a window too large for memory. The old keywords
+    ``t0``, ``t1``, ``hp``, ``lp``, ``baseline`` and ``min_spacing`` still work through 0.7.x with a
+    DeprecationWarning; passing an old and its new keyword together is a ``TypeError``.
     """
     fs = test.fs
-    if not (np.isfinite(hp) and 0 < hp < fs / 2):
-        raise ValueError(f"hp must be a high-pass corner between 0 and fs/2 = {fs / 2:g} Hz, got {hp!r}")
-    if lp is not None and not (np.isfinite(lp) and hp < lp < fs / 2):
-        raise ValueError(f"lp must lie between hp = {hp:g} Hz and fs/2 = {fs / 2:g} Hz, got {lp!r}")
+    if not (np.isfinite(highpass_hz) and 0 < highpass_hz < fs / 2):
+        raise ValueError(f"highpass_hz must be a high-pass corner between 0 and fs/2 = {fs / 2:g} Hz, got {highpass_hz!r}")
+    if lowpass_hz is not None and not (np.isfinite(lowpass_hz) and highpass_hz < lowpass_hz < fs / 2):
+        raise ValueError(f"lowpass_hz must lie between highpass_hz = {highpass_hz:g} Hz and fs/2 = {fs / 2:g} Hz, got {lowpass_hz!r}")
     if not (isinstance(n_events, (int, np.integer)) and n_events >= 0):
         raise ValueError(f"n_events must be a non-negative integer, got {n_events!r}")
-    if not (np.isfinite(min_spacing) and min_spacing >= 0):
-        raise ValueError(f"min_spacing must be >= 0 s, got {min_spacing!r}")
+    if not (np.isfinite(min_spacing_s) and min_spacing_s >= 0):
+        raise ValueError(f"min_spacing_s must be >= 0 s, got {min_spacing_s!r}")
     if not isinstance(svd, (bool, np.bool_)):
         raise ValueError(f"svd must be True or False, got {svd!r}")
     if svd_rank is not None and not (isinstance(svd_rank, (int, np.integer)) and not isinstance(svd_rank, bool) and svd_rank >= 1):
         raise ValueError(f"svd_rank must be a positive integer or None (automatic), got {svd_rank!r}")
-    start_sample, end_sample = _window_indices(test.data.shape[0], fs, t0, t1)
+    start_sample, end_sample = _window_indices(test.data.shape[0], fs, start_s, end_s)
     n_samples, nch = end_sample - start_sample, test.data.shape[1]
     # Peak use is about twelve (N, nch) float64 arrays: the six results, the float64 copy of the
     # window, the copies made for the elastic product (or the one for the events with the SVD
@@ -299,39 +336,39 @@ def run_transient(
             f"Window would need {need_bytes / 2**30:.3g} GiB of memory, above the {MAX_TIME_DATA_BYTES / 2**30:.3g} GiB "
             "limit (ods.io.MAX_TIME_DATA_BYTES); choose a shorter window with --t0/--t1"
         )
-    if hp * n_samples / fs < 2:
+    if highpass_hz * n_samples / fs < 2:
         # H is sampled every fs/nfft <= 1/(2T) Hz: with fewer than two high-pass periods in the
         # window the corner falls at or below the first bins, so the "high-pass" mostly removes
         # the mean and the displacement depends on the window length (measured: up to 3x off).
         warnings.warn(
-            f"The window ({n_samples / fs:g} s) is shorter than 2/hp = {2 / hp:g} s, so the {hp:g} Hz high-pass cannot act "
+            f"The window ({n_samples / fs:g} s) is shorter than 2/hp = {2 / highpass_hz:g} s, so the {highpass_hz:g} Hz high-pass cannot act "
             "as designed and the displacement depends on the window length; use a longer window or a higher hp",
             stacklevel=2,
         )
-    if baseline is None:
-        baseline = 0.05 * n_samples / fs
-    if not (np.isfinite(baseline) and 0 <= baseline <= n_samples / fs):
-        raise ValueError(f"baseline must be between 0 and the window length {n_samples / fs:g} s, got {baseline!r}")
-    n_baseline_samples = int(np.floor(baseline * fs + 0.5))
-    if baseline > 0:
+    if baseline_s is None:
+        baseline_s = 0.05 * n_samples / fs
+    if not (np.isfinite(baseline_s) and 0 <= baseline_s <= n_samples / fs):
+        raise ValueError(f"baseline_s must be between 0 and the window length {n_samples / fs:g} s, got {baseline_s!r}")
+    n_baseline_samples = int(np.floor(baseline_s * fs + 0.5))
+    if baseline_s > 0:
         n_baseline_samples = max(1, n_baseline_samples)
 
     check_reference_signals(test)
     gains = control_gains(test) if test.has_control else None
 
-    acc, disp = filter_and_integrate(test.data[start_sample:end_sample], fs, hp, lp, test.units, n_baseline_samples)
+    acc, disp = filter_and_integrate(test.data[start_sample:end_sample], fs, highpass_hz, lowpass_hz, test.units, n_baseline_samples)
     t = (start_sample + np.arange(n_samples)) / fs
     resp = test.responses
-    min_spacing_samples = int(np.floor(min_spacing * fs + 0.5))
+    min_spacing_samples = int(np.floor(min_spacing_s * fs + 0.5))
 
     if not test.has_control:
         noise, svd_summary = _svd_noise_matrix(acc, resp, np.eye(resp.size), svd_rank, svd)
         events_raw, events_svd = _events_raw_and_clean(disp, resp, noise, t, n_events, min_spacing_samples)
         raw_abs = _apply_svd_cleaning(svd, resp, noise, acc, disp)
-        return TransientResults(test, t, (start_sample / fs, end_sample / fs), hp, lp, n_baseline_samples / fs, acc, disp,
+        return TransientResults(test, t, (start_sample / fs, end_sample / fs), highpass_hz, lowpass_hz, n_baseline_samples / fs, acc, disp,
                                 None, None, None, None, None, None, None, events_svd if svd else events_raw,
-                                min_spacing, svd=bool(svd), svd_noise=noise, events_raw=events_raw,
-                                events_svd=events_svd, acc_raw=raw_abs[0], disp_raw=raw_abs[1], **svd_summary)
+                                min_spacing_s, svd_applied=bool(svd), svd_noise=noise, events_raw=events_raw,
+                                events_svd=events_svd, acc_raw=raw_abs[0], disp_raw_mm=raw_abs[1], **svd_summary)
 
     # Table acceleration along e: each control reads g_c = d_c . e of it, so divide by g_c and
     # average. (The controller's "max" scheme combines spectra; in time an average is the estimate.)
@@ -361,10 +398,10 @@ def run_transient(
     # R - P removes the same part from the absolute, relative and elastic views: the rigid
     # motion (including the table's d.e translation) is in the null space of both R and P.
     raw_abs = _apply_svd_cleaning(svd, resp, noise, acc, disp, acc_rel, disp_rel, acc_elastic, disp_elastic)
-    return TransientResults(test, t, (start_sample / fs, end_sample / fs), hp, lp, n_baseline_samples / fs, acc, disp, acc_rel, disp_rel,
-                            acc_elastic, disp_elastic, table_acc, table_disp, R, events_svd if svd else events_raw, min_spacing,
-                            svd=bool(svd), svd_noise=noise, events_raw=events_raw, events_svd=events_svd,
-                            acc_raw=raw_abs[0], disp_raw=raw_abs[1], **svd_summary)
+    return TransientResults(test, t, (start_sample / fs, end_sample / fs), highpass_hz, lowpass_hz, n_baseline_samples / fs, acc, disp,
+                            acc_rel, disp_rel, acc_elastic, disp_elastic, table_acc, table_disp, R, events_svd if svd else events_raw, min_spacing_s,
+                            svd_applied=bool(svd), svd_noise=noise, events_raw=events_raw, events_svd=events_svd,
+                            acc_raw=raw_abs[0], disp_raw_mm=raw_abs[1], **svd_summary)
 
 
 def _apply_svd_cleaning(
@@ -415,7 +452,7 @@ def _svd_noise_matrix(
             "noise only and may be unreliable; set svd_rank (--svd-rank) or turn the SVD off (--no-svd)",
             stacklevel=3,
         )
-    return view_projector - P, dict(svd_rank=rank_used, svd_rank_auto=rank_auto, svd_dirs=n_directions, svd_s=singular_values)
+    return view_projector - P, dict(svd_rank=rank_used, svd_rank_auto=rank_auto, svd_n_directions=n_directions, svd_singular_values=singular_values)
 
 
 def _pick_events(disp_event_view: np.ndarray, resp: np.ndarray, t: np.ndarray, n_events: int, min_spacing_samples: int) -> list[Event]:
@@ -436,7 +473,7 @@ def transient_display_indices(n: int, events: list[Event], max_points: int) -> n
         raise ValueError(f"max_points must be >= 2, got {max_points!r}")
     decimation_step = max(1, int(np.ceil(n / max_points)))
     indices = np.arange(0, n, decimation_step)
-    return np.unique(np.concatenate([indices, np.array([event.index for event in events], dtype=int)]))
+    return np.unique(np.concatenate([indices, np.array([event.sample_index for event in events], dtype=int)]))
 
 
 def all_events(res: TransientResults) -> list[Event]:
@@ -452,14 +489,14 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
     names = test.channel_names
     written: list[Path] = []
     control_only_arrays = (
-        dict(acc_rel=res.acc_rel, disp_rel_mm=res.disp_rel, acc_elastic=res.acc_el, disp_elastic_mm=res.disp_el,
-             table_acc=res.table_acc, table_disp_mm=res.table_disp, rigid_R=res.rigid_R, control_channels=test.controls)
+        dict(acc_rel=res.acc_rel, disp_rel_mm=res.disp_rel_mm, acc_elastic=res.acc_elastic, disp_elastic_mm=res.disp_elastic_mm,
+             table_acc=res.table_acc, table_disp_mm=res.table_disp_mm, rigid_R=res.rigid_projector, control_channels=test.controls)
         if test.has_control
         else {}
     )
     svd_fields = (  # absent only for a hand-built result (None would be saved as a pickled object)
-        dict(svd=res.svd, svd_rank=res.svd_rank, svd_rank_auto=res.svd_rank_auto, svd_dirs=res.svd_dirs,
-             svd_s=res.svd_s, svd_noise=res.svd_noise)
+        dict(svd=res.svd_applied, svd_rank=res.svd_rank, svd_rank_auto=res.svd_rank_auto, svd_dirs=res.svd_n_directions,
+             svd_s=res.svd_singular_values, svd_noise=res.svd_noise)
         if res.svd_noise is not None
         else {}
     )
@@ -468,20 +505,20 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
         out_path,
         t=res.t,
         acc=res.acc,
-        disp_mm=res.disp,
+        disp_mm=res.disp_mm,
         **control_only_arrays,
         reference_role="control" if test.has_control else "reference",
         event_view=res.event_view,
-        event_index=np.array([event.index for event in res.events], dtype=int),
+        event_index=np.array([event.sample_index for event in res.events], dtype=int),
         event_t=np.array([event.t for event in res.events]),
         event_norm_mm=np.array([event.norm_mm for event in res.events]),
         event_channel=np.array([event.channel for event in res.events], dtype=int),
-        hp=res.hp,
-        lp=np.nan if res.lp is None else res.lp,
-        baseline=res.baseline,
-        t0=res.window[0],
-        t1=res.window[1],
-        min_spacing=res.min_spacing,
+        hp=res.highpass_hz,
+        lp=np.nan if res.lowpass_hz is None else res.lowpass_hz,
+        baseline=res.baseline_s,
+        t0=res.window_s[0],
+        t1=res.window_s[1],
+        min_spacing=res.min_spacing_s,
         **svd_fields,
         fs=test.fs,
         units=test.units,
@@ -499,18 +536,18 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
             header += [f"acc_rel_{units}", "disp_rel_mm", f"acc_elastic_{units}", "disp_elastic_mm"]
         fh.write(",".join(map(csv_cell, header)) + "\n")
         for event_number, event in enumerate(res.events, start=1):
-            sample = event.index
+            sample = event.sample_index
             for c in test.responses:
                 dx, dy, dz = test.channel_dirs[c]
-                vals = [res.acc[sample, c], res.disp[sample, c]]
+                vals = [res.acc[sample, c], res.disp_mm[sample, c]]
                 if test.has_control:
-                    vals += [res.acc_rel[sample, c], res.disp_rel[sample, c], res.acc_el[sample, c], res.disp_el[sample, c]]
+                    vals += [res.acc_rel[sample, c], res.disp_rel_mm[sample, c], res.acc_elastic[sample, c], res.disp_elastic_mm[sample, c]]
                 fh.write(f"{event_number},{event.t:.6f},{event.norm_mm:.6g},{csv_cell(names[c])},{test.channel_nodes[c]},{dx:g},{dy:g},{dz:g},"
                          + ",".join(f"{value:.6g}" for value in vals) + "\n")
     written.append(out_path)
 
     display_samples = transient_display_indices(res.t.size, all_events(res), max_points)
-    disp_event_view = res.disp_el if test.has_control else res.disp
+    disp_event_view = res.disp_elastic_mm if test.has_control else res.disp_mm
     out_path = out_dir / "transient_time_histories.csv"
     resp = test.responses
     np.savetxt(out_path, np.column_stack([res.t[display_samples], disp_event_view[np.ix_(display_samples, resp)]]), delimiter=",",

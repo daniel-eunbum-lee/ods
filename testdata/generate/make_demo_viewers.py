@@ -49,7 +49,7 @@ def main() -> None:
         cant = Path(tmp) / "cantilever"
         bm.write_cantilever_test(cant, seed=7)
         build_viewer(
-            run(load_test(cant), df=bm.DF, band=bm.BAND),
+            run(load_test(cant), df=bm.DF, band_hz=bm.BAND),
             DEMO / "ods_viewer_cantilever.html",
             title="Aluminium cantilever, 200 x 25 x 3 mm (analytical benchmark)",
         )
@@ -58,7 +58,7 @@ def main() -> None:
         # defaults of `ods synth --shock`: Z axis, 5120 Hz, 1 s, 11 ms 20 g half-sine at 0.1 s, seed 1
         write_test(shock, model, simulate_shock(model), fmt="npz")
         build_transient_viewer(
-            run_transient(load_test(shock), t0=0.05, t1=0.6, hp=10.0),
+            run_transient(load_test(shock), start_s=0.05, end_s=0.6, highpass_hz=10.0),
             DEMO / "ods_transient_viewer.html",
             title="Box on isolators (synthetic, 20 g half-sine in Z)",
             max_points=1500,

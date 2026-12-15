@@ -501,7 +501,7 @@ whether the existing code complies.
 | DSR-MNT-07 *(new)* | SYS-36 | A change made for readability shall not change numerical results: every existing test and shared case shall pass with unchanged tolerances and values; tests and cases may change only to follow a renamed name | [CODING_STANDARDS.md](../../CODING_STANDARDS.md) §8, §9 (structure separate from behaviour) | T | Full Python and MATLAB suites | Not implemented (applies to the #35 PRs) | — |
 | DSR-MNT-08 *(new)* | SYS-37 | Python code shall pass `ruff check` with no new warnings | Language binding; CI gate | T | `tests.yml` lint step | Verified | — |
 | DSR-MNT-09 *(new)* | SYS-33 | Public names shall say what the quantity is and, where it has one, its unit, in the same way in Python and MATLAB (each in its binding's style), so that a user can tell from the name what an input, option or output holds | D-14: #35 covers public as well as internal names | I | Public-name inventory [rename-inventory.md](rename-inventory.md) (old → new, each row approved by the maintainer, D-35) and the DSR-MNT-05 search returning no stale names | Not implemented (#35 open) | — |
-| DSR-MNT-10 *(new)* | SYS-35 | After a public name is renamed, `ods` shall still accept the old name for one minor version, with a deprecation warning that names the new one, and shall stop accepting it in the next minor version. For an output name (result-file key, CSV column, output file name), the outputs shall carry both the old and the new name for that minor version, and `CHANGELOG.md` shall announce the removal in the next one | D-15, D-19: users get one release to update scripts and test folders | T | None | Not implemented | — |
+| DSR-MNT-10 *(new)* | SYS-35 | After a public name is renamed, `ods` shall still accept the old name for one minor version, with a deprecation warning that names the new one, and shall stop accepting it in the next minor version. For an output name (result-file key, CSV column, output file name), the outputs shall carry both the old and the new name for that minor version, and `CHANGELOG.md` shall announce the removal in the next one | D-15, D-19: users get one release to update scripts and test folders | T | Python keywords, result fields, `Results` and `export` (#35 step 6): `test_old_spectral_result_fields_warn_and_alias_the_new_ones`, `test_old_transient_result_fields_warn_and_alias_the_new_ones`, `test_old_peak_fields_warn_and_alias_the_new_ones`, `test_old_event_fields_warn_and_alias_the_new_ones`, `test_old_names_are_not_dataclass_fields`, `test_old_field_names_work_as_constructor_keywords`, `test_old_module_names_warn_and_are_the_new_objects`, `test_old_export_still_writes_the_same_files`, `test_old_band_keyword_warns_and_gives_the_same_result`, `test_old_run_transient_keywords_warn_and_give_the_same_result`, `test_old_and_new_keyword_together_is_an_error` (`python/tests/test_deprecated_names.py`: each old name warns, names the new one and gives the same result). MATLAB, command line and NPZ/MAT keys: later steps | Partly verified | — |
 | DSR-MNT-11 | SYS-37 | The export code and the camera code shall be the same in both viewers | One implementation to review (DRY) | T | `test_the_export_code_is_the_same_in_both_viewers`, `test_camera_code_is_the_same_in_both_viewers` | Verified | R19 |
 
 ### 3.18 Documentation and demos (DOC)
@@ -525,10 +525,10 @@ Counts: 41 system requirements, 149 detailed requirements.
 | Verified | 14 | 79 |
 | Verified (Py) | 10 | 28 |
 | Verified (Py), MATLAB gap | 1 | 8 |
-| Partly verified | 3 | 7 |
+| Partly verified | 3 | 8 |
 | Implemented, unverified | 5 | 7 |
 | In progress | 0 | 0 |
-| Not implemented | 8 | 20 |
+| Not implemented | 8 | 19 |
 
 ### 4.1 Needs with no requirement
 
@@ -548,12 +548,12 @@ decision (D-03, D-08). Weakly covered:
 
 | Detailed requirement | Why |
 |---|---|
-| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-01, DSR-MNT-02, DSR-MNT-04 to DSR-MNT-07, DSR-MNT-09, DSR-MNT-10, DSR-DOC-07 | Not implemented (20) |
+| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-01, DSR-MNT-02, DSR-MNT-04 to DSR-MNT-07, DSR-MNT-09, DSR-DOC-07 | Not implemented (19) |
 | DSR-PEAK-04 | 3 Hz rule has no isolating test |
 | DSR-IF-06 | No test for "Channels in time data but not in channels.csv" or "nodes missing from geometry.csv" (grep of both suites) |
 | DSR-FLD-11, DSR-DOC-04 | Need a demonstration (a MIMO example; a new user) |
 | DSR-PLAT-07, DSR-DOC-05, DSR-DOC-06 | Inspection not yet recorded in a pull request |
-| DSR-PEAK-02, DSR-PEAK-03, DSR-OUT-03, DSR-OUT-08, DSR-IF-07, DSR-CHK-08, DSR-MNT-03 | Partly verified |
+| DSR-PEAK-02, DSR-PEAK-03, DSR-OUT-03, DSR-OUT-08, DSR-IF-07, DSR-CHK-08, DSR-MNT-03, DSR-MNT-10 | Partly verified |
 
 **Known escapes from SYS-22 (D-18).** The memory limit applies to the size the input declares.
 These are outside it and accepted as known gaps (`docs/sqa.md` R12, §6):
@@ -565,7 +565,7 @@ These are outside it and accepted as known gaps (`docs/sqa.md` R12, §6):
 
 ### 4.3 Tests that trace to no requirement
 
-Every test function in `python/tests/test_*.py` (192 functions) and every test in
+Every test function in `python/tests/test_*.py` (204 functions) and every test in
 `matlab/tests/run_tests.m` (27) is named in section 3. In the R1–R19 table of `docs/sqa.md` §4 all
 Python tests were traced (some through their file name only), but **16 of the 26 MATLAB tests that
 existed then were not named**: `testSdofH1`, `testSpectraErrors`, `testRelativeTransmissibility`,

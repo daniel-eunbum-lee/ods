@@ -23,7 +23,7 @@ from test_reference_role import _make_field
 from ods.__main__ import main
 import ods.io as ods_io
 from ods.io import load_test
-from ods.pipeline import Results, export, run
+from ods.pipeline import SpectralResults, export_results, run
 from ods.shapes import Peak
 from ods.spectra import Spectra
 from ods.synth import build_box_model, simulate, write_test
@@ -70,21 +70,25 @@ FIELDS = {
         "fs", "units", "excitation_axis", "data", "channel_names", "channel_nodes", "channel_dirs", "control", "node_ids",
         "node_xyz", "node_is_base", "lines", "reference", "controls", "control_scheme",
     ],
-    Results: ["test", "spectra", "T_rel", "T_el", "disp", "disp_el", "rigid_R", "peaks", "band", "G_ctrl", "ctrl_scale"],
-    Spectra: ["f", "T", "coh", "Gbb", "Gxx", "nfft", "n_avg"],
-    Peak: ["index", "f", "indicator_db", "coh", "mpc"],
-    TransientResults: [
-        "test", "t", "window", "hp", "lp", "baseline", "acc", "disp", "acc_rel", "disp_rel", "acc_el", "disp_el",
-        "table_acc", "table_disp", "rigid_R", "events", "min_spacing", "svd", "svd_rank", "svd_rank_auto", "svd_dirs",
-        "svd_s", "svd_noise", "events_raw", "events_svd", "acc_raw", "disp_raw",
+    SpectralResults: [
+        "test", "spectra", "T_rel", "T_elastic", "disp_mm_per_unit", "disp_elastic_mm_per_unit", "rigid_projector", "peaks", "band_hz",
+        "control_asd", "control_scale",
     ],
-    Event: ["index", "t", "norm_mm", "channel"],
+    Spectra: ["f", "T", "coh", "Gbb", "Gxx", "nfft", "n_avg"],
+    Peak: ["bin_index", "f", "indicator_db", "coh_weighted", "mpc"],
+    TransientResults: [
+        "test", "t", "window_s", "highpass_hz", "lowpass_hz", "baseline_s", "acc", "disp_mm", "acc_rel", "disp_rel_mm",
+        "acc_elastic", "disp_elastic_mm", "table_acc", "table_disp_mm", "rigid_projector", "events", "min_spacing_s", "svd_applied",
+        "svd_rank", "svd_rank_auto", "svd_n_directions", "svd_singular_values", "svd_noise", "events_raw", "events_svd", "acc_raw",
+        "disp_raw_mm",
+    ],
+    Event: ["sample_index", "t", "norm_mm", "channel"],
 }  # fmt: skip
 
 SIGNATURES = {
-    run: ["test", "df", "band", "prominence_db", "min_coh"],
-    export: ["res", "out_dir"],
-    run_transient: ["test", "t0", "t1", "hp", "lp", "baseline", "n_events", "min_spacing", "svd", "svd_rank"],
+    run: ["test", "df", "band_hz", "prominence_db", "min_coh"],
+    export_results: ["res", "out_dir"],
+    run_transient: ["test", "start_s", "end_s", "highpass_hz", "lowpass_hz", "baseline_s", "n_events", "min_spacing_s", "svd", "svd_rank"],
     export_transient: ["res", "out_dir", "max_points"],
 }
 
@@ -96,11 +100,11 @@ def outputs(tmp_path_factory) -> dict[str, Path]:
     """Output folders of a shaker test, the same test as field data, and a shock test, plus the test folders."""
     root = tmp_path_factory.mktemp("names")
     model = build_box_model()
-    write_test(root / "shaker", model, simulate(model, "Z", fs=2048.0, duration=8.0, seed=3))
+    write_test(root / "shaker", model, simulate(model, "Z", fs=2048.0, duration_s=8.0, seed=3))
     _make_field(root / "shaker", root / "field")
     main(["synth", "--out", str(root / "shock"), "--shock", "--fs", "4096"])
     for name in ("shaker", "field"):
-        export(run(load_test(root / name), df=2.0), root / f"out_{name}")
+        export_results(run(load_test(root / name), df=2.0), root / f"out_{name}")
     export_transient(run_transient(load_test(root / "shock")), root / "out_shock")
     return {name: root / name for name in ("shaker", "field", "shock", "out_shaker", "out_field", "out_shock")}
 

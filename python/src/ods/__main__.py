@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .io import _check_size, _in_folder, load_test, npz_bytes
-from .pipeline import export, run
+from .pipeline import export_results, run
 from .shapes import mac
 from .viewer import build_viewer
 
@@ -23,8 +23,8 @@ def _cmd_synth(args: argparse.Namespace) -> None:
     start_time = time.perf_counter()
     model = build_box_model()
     if args.shock:
-        duration = 1.0 if args.duration is None else args.duration
-        sim = simulate_shock(model, args.axis, args.fs, duration, pulse_ms=args.pulse_ms, peak=args.peak, seed=args.seed)
+        duration_s = 1.0 if args.duration is None else args.duration
+        sim = simulate_shock(model, args.axis, args.fs, duration_s, pulse_ms=args.pulse_ms, peak_g=args.peak, seed=args.seed)
     else:
         sim = simulate(model, args.axis, args.fs, 60.0 if args.duration is None else args.duration, seed=args.seed)
     write_test(Path(args.out), model, sim, fmt=args.format)
@@ -55,9 +55,9 @@ def _compare_truth(res, truth_path: Path) -> None:
         print(f"  {'ODS f':>8}  {'true fn':>8}  {'Δf':>6}  {'MAC abs':>7}  {'MPC abs':>7}  {'γ² wtd':>6}")
         for peak in res.peaks:
             mode_index = int(np.argmin(np.abs(truth["fn"] - peak.f)))
-            mac_abs = mac(res.spectra.T[peak.index, resp], truth["phi"][rows, mode_index] * signs)
+            mac_abs = mac(res.spectra.T[peak.bin_index, resp], truth["phi"][rows, mode_index] * signs)
             fn_true = truth["fn"][mode_index]
-            print(f"  {peak.f:8.2f}  {fn_true:8.2f}  {peak.f - fn_true:+6.2f}  {mac_abs:7.3f}  {peak.mpc:7.3f}  {peak.coh:6.3f}")
+            print(f"  {peak.f:8.2f}  {fn_true:8.2f}  {peak.f - fn_true:+6.2f}  {mac_abs:7.3f}  {peak.mpc:7.3f}  {peak.coh_weighted:6.3f}")
         return
     print("\nPeak vs. nearest true mode, MAC on measured DOFs for each view of the ODS:")
     print("  (abs = absolute T, rel = relative to table, el = rigid-body removed from ODS and mode)")
@@ -65,23 +65,23 @@ def _compare_truth(res, truth_path: Path) -> None:
     for peak in res.peaks:
         mode_index = int(np.argmin(np.abs(truth["fn"] - peak.f)))
         phi = truth["phi"][rows, mode_index] * signs
-        bin_index = peak.index
+        bin_index = peak.bin_index
         mac_abs = mac(res.spectra.T[bin_index, resp], phi)
-        mac_rel = mac(res.disp[bin_index, resp], phi)
-        mac_elastic = mac(res.disp_el[bin_index, resp], res.rigid_R @ phi)
+        mac_rel = mac(res.disp_mm_per_unit[bin_index, resp], phi)
+        mac_elastic = mac(res.disp_elastic_mm_per_unit[bin_index, resp], res.rigid_projector @ phi)
         fn_true = truth["fn"][mode_index]
         print(
             f"  {peak.f:8.2f}  {fn_true:8.2f}  {peak.f - fn_true:+6.2f}  {mac_abs:7.3f}  {mac_rel:7.3f}  {mac_elastic:6.3f}  "
-            f"{peak.mpc:7.3f}  {peak.coh:6.3f}"
+            f"{peak.mpc:7.3f}  {peak.coh_weighted:6.3f}"
         )
 
 
 def _cmd_run(args: argparse.Namespace) -> None:
     start_time = time.perf_counter()
     test = load_test(args.test_dir)
-    res = run(test, df=args.df, band=(args.fmin, args.fmax), prominence_db=args.prominence, min_coh=args.min_coh)
+    res = run(test, df=args.df, band_hz=(args.fmin, args.fmax), prominence_db=args.prominence, min_coh=args.min_coh)
     out = Path(args.out)
-    files = export(res, out)
+    files = export_results(res, out)
     viewer = build_viewer(res, out / "ods_viewer.html", title=args.title or Path(args.test_dir).name)
     spectra = res.spectra
     print(
@@ -125,10 +125,10 @@ def _compare_shock_truth(res, truth_path: Path) -> None:
     print("\nEvent vs. synthetic truth (unfiltered), on measured DOFs:")
     print(f"  {'t (s)':>8}  {'MAC rel':>7}  {'MAC el':>6}  {'|u_rel| / truth':>15}")
     for event in res.events:
-        u_event = u_true[start_sample + event.index, rows] * signs
-        mac_rel = mac(res.disp_rel[event.index, resp], u_event)
-        mac_elastic = mac(res.disp_el[event.index, resp], res.rigid_R @ u_event) if all_responses_in_truth else float("nan")
-        ratio = np.linalg.norm(res.disp_rel[event.index, resp]) / max(np.linalg.norm(u_event), 1e-30)
+        u_event = u_true[start_sample + event.sample_index, rows] * signs
+        mac_rel = mac(res.disp_rel_mm[event.sample_index, resp], u_event)
+        mac_elastic = mac(res.disp_elastic_mm[event.sample_index, resp], res.rigid_projector @ u_event) if all_responses_in_truth else float("nan")
+        ratio = np.linalg.norm(res.disp_rel_mm[event.sample_index, resp]) / max(np.linalg.norm(u_event), 1e-30)
         print(f"  {event.t:8.4f}  {mac_rel:7.4f}  {mac_elastic:6.4f}  {ratio:15.3f}")
 
 
@@ -144,13 +144,13 @@ def _cmd_transient(args: argparse.Namespace) -> None:
         warnings.simplefilter("always")
         res = run_transient(
             test,
-            t0=args.t0,
-            t1=args.t1,
-            hp=args.hp,
-            lp=args.lp,
-            baseline=args.baseline,
+            start_s=args.t0,
+            end_s=args.t1,
+            highpass_hz=args.hp,
+            lowpass_hz=args.lp,
+            baseline_s=args.baseline,
             n_events=args.n_events,
-            min_spacing=args.min_spacing,
+            min_spacing_s=args.min_spacing,
             svd=not args.no_svd,
             svd_rank=args.svd_rank,
         )
@@ -161,20 +161,20 @@ def _cmd_transient(args: argparse.Namespace) -> None:
     viewer = build_transient_viewer(res, out / "ods_transient_viewer.html", title=args.title or Path(args.test_dir).name, max_points=args.max_points)
     if viewer.stat().st_size > VIEWER_WARN_BYTES:
         print(f"note: {viewer.name} is {viewer.stat().st_size / 2**20:.0f} MB; lower --max-points or the window if it opens slowly", file=sys.stderr)
-    lowpass_text = "none" if res.lp is None else f"{res.lp:g} Hz"
+    lowpass_text = "none" if res.lowpass_hz is None else f"{res.lowpass_hz:g} Hz"
     print(
-        f"{len(test.channel_names)} channels, fs {test.fs:g} Hz, window {res.window[0]:g}-{res.window[1]:g} s "
-        f"({res.t.size} samples), high-pass {res.hp:g} Hz, low-pass {lowpass_text}, baseline {res.baseline:g} s, "
+        f"{len(test.channel_names)} channels, fs {test.fs:g} Hz, window {res.window_s[0]:g}-{res.window_s[1]:g} s "
+        f"({res.t.size} samples), high-pass {res.highpass_hz:g} Hz, low-pass {lowpass_text}, baseline {res.baseline_s:g} s, "
         f"{time.perf_counter() - start_time:.1f} s"
     )
-    if res.svd_rank_auto == 0 and res.svd_dirs > 0 and args.svd_rank is None:
-        state = "none" if res.svd else "off"
+    if res.svd_rank_auto == 0 and res.svd_n_directions > 0 and args.svd_rank is None:
+        state = "none" if res.svd_applied else "off"
         print(f"SVD noise removal: {state} (no direction stands above the noise; the data are unchanged either way)")
-    elif res.svd:
+    elif res.svd_applied:
         how = "auto" if args.svd_rank is None else f"set by --svd-rank; auto {res.svd_rank_auto}"
-        print(f"SVD noise removal: rank {res.svd_rank} of {res.svd_dirs} ({how})")
+        print(f"SVD noise removal: rank {res.svd_rank} of {res.svd_n_directions} ({how})")
     else:
-        print(f"SVD noise removal: off (rank {res.svd_rank} of {res.svd_dirs} in the viewer's switch)")
+        print(f"SVD noise removal: off (rank {res.svd_rank} of {res.svd_n_directions} in the viewer's switch)")
     print(f"{len(res.events)} events ({res.event_view} displacement): " + ", ".join(f"{e.t:.4f} s ({e.norm_mm:.3g} mm)" for e in res.events))
     for written in files + [viewer]:
         print(f"  wrote {written}")

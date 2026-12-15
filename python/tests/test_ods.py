@@ -10,7 +10,7 @@ import scipy.signal
 
 from ods import G0
 from ods.io import load_test, parse_direction
-from ods.pipeline import export, run
+from ods.pipeline import export_results, run
 from ods.shapes import (
     accel_to_displacement,
     mac,
@@ -155,7 +155,7 @@ def test_box_model_is_well_posed():
 def synthetic_results(tmp_path_factory):
     d = tmp_path_factory.mktemp("synth")
     model = build_box_model()
-    sim = simulate(model, "Z", fs=5120.0, duration=20.0, seed=3)
+    sim = simulate(model, "Z", fs=5120.0, duration_s=20.0, seed=3)
     write_test(d, model, sim)
     test = load_test(d)
     return d, test, run(test, df=1.25), np.load(d / "truth.npz")
@@ -183,14 +183,14 @@ def test_ods_matches_true_modes(synthetic_results, fn_expected, view, mac_min):
     phi = truth["phi"][_truth_rows(test, truth), j]
     resp = test.responses
     if view == "rel":
-        assert mac(res.disp[peak.index, resp], phi) > mac_min
+        assert mac(res.disp_mm_per_unit[peak.bin_index, resp], phi) > mac_min
     else:
-        assert mac(res.disp_el[peak.index, resp], res.rigid_R @ phi) > mac_min
+        assert mac(res.disp_elastic_mm_per_unit[peak.bin_index, resp], res.rigid_projector @ phi) > mac_min
 
 
 def test_export_and_viewer(synthetic_results, tmp_path):
     d, test, res, truth = synthetic_results
-    files = export(res, tmp_path)
+    files = export_results(res, tmp_path)
     assert {f.name for f in files} >= {"ods_results.npz", "ods_peaks.csv", "transmissibility.csv"}
     z = np.load(tmp_path / "ods_results.npz")
     assert z["peak_shapes_mm_per_unit"].shape == (len(res.peaks), len(test.channel_names))
@@ -201,7 +201,7 @@ def test_export_and_viewer(synthetic_results, tmp_path):
 
 def test_csv_input_matches_npz(tmp_path):
     model = build_box_model()
-    sim = simulate(model, "Z", fs=1024.0, duration=2.0, seed=4)
+    sim = simulate(model, "Z", fs=1024.0, duration_s=2.0, seed=4)
     write_test(tmp_path / "npz", model, sim, fmt="npz")
     write_test(tmp_path / "csv", model, sim, fmt="csv")
     write_test(tmp_path / "mat", model, sim, fmt="mat")
@@ -245,7 +245,7 @@ def test_no_spurious_peak_at_band_edge():
     x = -0.2 * f
     x[119:122] += [6, 12, 6]  # bump centred on 120 Hz
     T = (10 ** (x / 20))[:, None]
-    peaks = find_peaks(f, T, np.ones_like(T, dtype=float), band=(60, 199), prominence_db=3, min_coh=0.5)
+    peaks = find_peaks(f, T, np.ones_like(T, dtype=float), band_hz=(60, 199), prominence_db=3, min_coh=0.5)
     assert [p.f for p in peaks] == [120.0]
 
 
@@ -261,7 +261,7 @@ def test_inverted_control_gives_same_views(synthetic_results):
     np.testing.assert_allclose(flipped.spectra.T[:, resp], res.spectra.T[:, resp], rtol=1e-9, atol=1e-12)
     np.testing.assert_allclose(flipped.spectra.T[:, test.control], -1.0)  # it reads minus the table
     np.testing.assert_allclose(flipped.T_rel, res.T_rel, rtol=1e-9, atol=1e-12)
-    np.testing.assert_allclose(flipped.T_el, res.T_el, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(flipped.T_elastic, res.T_elastic, rtol=1e-9, atol=1e-12)
 
 
 @pytest.mark.parametrize("gain", [0.8, -0.8])
@@ -276,7 +276,7 @@ def test_skewed_control_gives_same_views(synthetic_results, gain):
     resp = test.responses
     np.testing.assert_allclose(skewed.spectra.T[:, resp], res.spectra.T[:, resp], rtol=1e-9, atol=1e-12)
     np.testing.assert_allclose(skewed.T_rel, res.T_rel, rtol=1e-9, atol=1e-12)
-    np.testing.assert_allclose(skewed.T_el, res.T_el, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(skewed.T_elastic, res.T_elastic, rtol=1e-9, atol=1e-12)
     np.testing.assert_allclose(skewed.spectra.T[1:, test.control], gain)  # it reads 0.8 of the table
 
 
@@ -304,7 +304,7 @@ def test_negative_excitation_axis_end_to_end(synthetic_results):
     d, test, res, truth = synthetic_results
     neg = run(dataclasses.replace(test, excitation_axis=np.array([0.0, 0.0, -1.0])), df=1.25)
     np.testing.assert_allclose(neg.spectra.T, -res.spectra.T, rtol=1e-12, atol=1e-15)
-    np.testing.assert_allclose(neg.T_el, -res.T_el, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(neg.T_elastic, -res.T_elastic, rtol=1e-9, atol=1e-12)
     # Relative to the table: each sensor's table contribution d.e flips with e, so T_rel flips too.
     np.testing.assert_allclose(neg.T_rel, -res.T_rel, rtol=1e-9, atol=1e-12)
 
@@ -376,6 +376,6 @@ def test_duplicate_channel_rows_raise(tmp_path):
 def test_export_with_no_peaks(synthetic_results, tmp_path):
     d, test, res, truth = synthetic_results
     res_empty = dataclasses.replace(res, peaks=[])
-    export(res_empty, tmp_path)
+    export_results(res_empty, tmp_path)
     assert np.load(tmp_path / "ods_results.npz")["peak_shapes_mm_per_unit"].shape == (0, len(test.channel_names))
     build_viewer(res_empty, tmp_path / "v.html")

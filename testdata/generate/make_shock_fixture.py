@@ -29,25 +29,25 @@ O = SPEC["options"]
 def main() -> None:
     model = build_box_model()
     # fs 1024, 0.5 s: 512 samples x 28 channels keeps the golden file small.
-    sim = simulate_shock(model, "Z", fs=1024.0, duration=0.5, seed=5)
+    sim = simulate_shock(model, "Z", fs=1024.0, duration_s=0.5, seed=5)
     write_test(OUT, model, sim, fmt="mat")
     (OUT / "truth.npz").unlink()  # parity only needs the data
 
-    res = run_transient(load_test(OUT), t0=O["t0"], t1=O["t1"], hp=O["hp"], n_events=O["n_events"], min_spacing=O["min_spacing"],
+    res = run_transient(load_test(OUT), start_s=O["t0"], end_s=O["t1"], highpass_hz=O["hp"], n_events=O["n_events"], min_spacing_s=O["min_spacing"],
                         svd=O["svd"], svd_rank=O["svd_rank"])
     expected = {
         "tr_t": res.t,
-        "tr_disp": res.disp,
-        "tr_acc_el": res.acc_el,
-        "tr_disp_el": res.disp_el,
-        "tr_table_disp": res.table_disp,
-        "tr_event_index": np.array([e.index + 1 for e in res.events], dtype=float),  # 1-based
+        "tr_disp": res.disp_mm,
+        "tr_acc_el": res.acc_elastic,
+        "tr_disp_el": res.disp_elastic_mm,
+        "tr_table_disp": res.table_disp_mm,
+        "tr_event_index": np.array([e.sample_index + 1 for e in res.events], dtype=float),  # 1-based
         "tr_event_t": np.array([e.t for e in res.events]),
-        "tr_disp_raw": res.disp_raw if res.svd else res.disp,
-        "tr_event_index_raw": np.array([e.index + 1 for e in res.events_raw], dtype=float),
+        "tr_disp_raw": res.disp_raw_mm if res.svd_applied else res.disp_mm,
+        "tr_event_index_raw": np.array([e.sample_index + 1 for e in res.events_raw], dtype=float),
         "tr_svd_rank": float(res.svd_rank),
-        "tr_svd_dirs": float(res.svd_dirs),
-        "tr_svd_s": res.svd_s,
+        "tr_svd_dirs": float(res.svd_n_directions),
+        "tr_svd_s": res.svd_singular_values,
         "tr_svd_noise": res.svd_noise,
     }
     scipy.io.savemat(OUT / "expected.mat", expected, do_compression=True)

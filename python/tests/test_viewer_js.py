@@ -77,7 +77,7 @@ def transient_page(tmp_path_factory) -> Path:
     model = build_box_model()
     write_test(d / "shock", model, simulate_shock(model))
     out = d / "transient.html"
-    build_transient_viewer(run_transient(load_test(d / "shock"), hp=10.0), out, title="Shock / test")
+    build_transient_viewer(run_transient(load_test(d / "shock"), highpass_hz=10.0), out, title="Shock / test")
     return out
 
 
@@ -276,9 +276,9 @@ def test_transient_viewer_gif_covers_the_time_range(node, transient_page, t0, t1
 def test_transient_gif_default_range_keeps_both_ends_of_any_window(node, tmp_path):
     """A window starting and ending between 6-decimal times: the default from/to still take every sample."""
     model = build_box_model()
-    write_test(tmp_path / "shock", model, simulate_shock(model, fs=3000.0, duration=0.4))
+    write_test(tmp_path / "shock", model, simulate_shock(model, fs=3000.0, duration_s=0.4))
     page = tmp_path / "odd.html"
-    build_transient_viewer(run_transient(load_test(tmp_path / "shock"), t0=0.0503, t1=0.2988, hp=10.0), page)
+    build_transient_viewer(run_transient(load_test(tmp_path / "shock"), start_s=0.0503, end_s=0.2988, highpass_hz=10.0), page)
     t = _times(page)
     assert t[0] != round(t[0], 6) and t[-1] != round(t[-1], 6)
     (res,) = _harness(node, page, [{"op": "click", "id": "gif"}])
@@ -349,7 +349,7 @@ def test_transient_viewer_opens_in_the_state_it_was_built_with(node, tmp_path):
     write_test(tmp_path / "shock", model, simulate_shock(model))
     test = load_test(tmp_path / "shock")
     page = tmp_path / "off.html"
-    build_transient_viewer(run_transient(test, hp=10.0, svd=False), page)
+    build_transient_viewer(run_transient(test, highpass_hz=10.0, svd=False), page)
     opened, on = _harness(node, page, [{"op": "view", "mode": "el", "qty": "acc"}, {"op": "view", "svd": True, "mode": "el", "qty": "acc"}])
     data = _page_data(page)
     assert opened["svd"] is False and opened["events"] == [e["sample"] for e in data["eventsRaw"]]
@@ -473,7 +473,7 @@ def audit_pages(tmp_path_factory, spectral_page, transient_page) -> dict[str, Pa
     pages = {"spectral": spectral_page, "transient": transient_page}
     pages["spectral-multi"] = build_viewer(run(load_test(TESTDATA / "parity-multi")), d / "multi.html")
     pages["spectral-field"] = build_viewer(run(field), d / "field.html")
-    pages["transient-field"] = build_transient_viewer(run_transient(field, hp=10.0), d / "transient-field.html")
+    pages["transient-field"] = build_transient_viewer(run_transient(field, highpass_hz=10.0), d / "transient-field.html")
     return pages
 
 

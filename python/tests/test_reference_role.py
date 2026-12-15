@@ -16,7 +16,7 @@ import pytest
 
 from ods.__main__ import main
 from ods.io import load_test
-from ods.pipeline import export, run
+from ods.pipeline import export_results, run
 from ods.shapes import mac
 from ods.synth import build_box_model, simulate, write_test
 from ods.viewer import build_viewer
@@ -48,7 +48,7 @@ def both(tmp_path_factory):
     root = tmp_path_factory.mktemp("refrole")
     shaker = root / "shaker"
     model = build_box_model()
-    write_test(shaker, model, simulate(model, "Z", fs=5120.0, duration=20.0, seed=3))
+    write_test(shaker, model, simulate(model, "Z", fs=5120.0, duration_s=20.0, seed=3))
     field = _make_field(shaker, root / "field")
     return shaker, field, run(load_test(shaker), df=1.25), run(load_test(field), df=1.25)
 
@@ -147,7 +147,7 @@ def test_constant_reference_channel_is_rejected(both):
 
 def test_reference_mode_has_no_relative_or_elastic_view(both):
     res = both[3]
-    assert res.T_rel is None and res.T_el is None and res.disp_el is None and res.rigid_R is None
+    assert res.T_rel is None and res.T_elastic is None and res.disp_elastic_mm_per_unit is None and res.rigid_projector is None
     r = res.test.reference
     np.testing.assert_allclose(res.spectra.T[1:, r], 1.0, rtol=0, atol=1e-12)  # H1 of a channel with itself
     np.testing.assert_allclose(res.spectra.coh[1:, r], 1.0, rtol=0, atol=1e-12)
@@ -158,7 +158,7 @@ def test_reference_mode_displacement_is_absolute_per_unit_reference(both):
     f, T = res.spectra.f, res.spectra.T
     k = int(np.argmin(np.abs(f - 100.0)))
     w2 = (2 * np.pi * f[k]) ** 2
-    np.testing.assert_allclose(res.disp[k], T[k] * -9.80665e3 / w2, rtol=1e-12)  # mm per g at the reference
+    np.testing.assert_allclose(res.disp_mm_per_unit[k], T[k] * -9.80665e3 / w2, rtol=1e-12)  # mm per g at the reference
 
 
 @pytest.mark.parametrize("fn", [54.6, 283.3, 348.7])  # as test_ods_matches_true_modes
@@ -169,7 +169,7 @@ def test_field_shape_equals_the_shaker_shape_up_to_scale(both, fn):
     assert abs(pk.f - fn) <= 4 * field.spectra.f[1]  # ASD peaks include the shaped input profile
     names_c, names_f = ctrl.test.channel_names, field.test.channel_names
     cols_c = [names_c.index(n) for n in names_f]
-    assert mac(field.spectra.T[pk.index], ctrl.spectra.T[pk.index, cols_c]) > 0.995
+    assert mac(field.spectra.T[pk.bin_index], ctrl.spectra.T[pk.bin_index, cols_c]) > 0.995
 
 
 def test_field_peaks_are_picked_from_the_response_asd(both):
@@ -177,8 +177,8 @@ def test_field_peaks_are_picked_from_the_response_asd(both):
     res = both[3]
     s = res.spectra.Gxx[:, res.test.others].sum(axis=1)
     for p in res.peaks:
-        assert s[p.index] >= s[p.index - 1] and s[p.index] >= s[p.index + 1]
-        assert p.indicator_db == pytest.approx(10 * np.log10(s[p.index]), rel=1e-9)
+        assert s[p.bin_index] >= s[p.bin_index - 1] and s[p.bin_index] >= s[p.bin_index + 1]
+        assert p.indicator_db == pytest.approx(10 * np.log10(s[p.bin_index]), rel=1e-9)
 
 
 # ---------------------------------------------------------------- outputs
@@ -186,7 +186,7 @@ def test_field_peaks_are_picked_from_the_response_asd(both):
 
 def test_field_export_leaves_out_relative_and_elastic(both, tmp_path):
     res = both[3]
-    export(res, tmp_path)
+    export_results(res, tmp_path)
     z = np.load(tmp_path / "ods_results.npz")
     assert not {"T_rel", "T_elastic", "disp_elastic_mm_per_unit", "rigid_R", "peak_shapes_elastic_mm_per_unit"} & set(z.files)
     assert str(z["reference_role"]) == "reference" and int(z["reference_channel"]) == res.test.reference
@@ -199,7 +199,7 @@ def test_field_export_leaves_out_relative_and_elastic(both, tmp_path):
 
 
 def test_shaker_export_keeps_every_view(both, tmp_path):
-    export(both[2], tmp_path)
+    export_results(both[2], tmp_path)
     z = np.load(tmp_path / "ods_results.npz")
     assert {"T_rel", "T_elastic", "rigid_R", "peak_shapes_elastic_mm_per_unit"} <= set(z.files)
     assert str(z["reference_role"]) == "control"

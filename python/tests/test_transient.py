@@ -174,16 +174,16 @@ def test_box_shock_matches_the_noise_free_truth(shock_clean, record_metric):
     d, sim = shock_clean
     test = load_test(d)
     with pytest.warns(UserWarning, match="shorter than 2/hp"):  # a negligible high-pass, on purpose
-        res = run_transient(test, hp=0.1)
+        res = run_transient(test, highpass_hz=0.1)
     u = sim["shock"]["u_rel"]  # (N, 3n): channels are axis-aligned triaxes in DOF order
     resp = test.responses
-    err_rel = np.max(np.abs(res.disp_rel[:, resp] - u)) / np.max(np.abs(u))
-    el = u @ res.rigid_R.T
-    err_el = np.max(np.abs(res.disp_el[:, resp] - el)) / np.max(np.abs(el))
+    err_rel = np.max(np.abs(res.disp_rel_mm[:, resp] - u)) / np.max(np.abs(u))
+    el = u @ res.rigid_projector.T
+    err_el = np.max(np.abs(res.disp_elastic_mm[:, resp] - el)) / np.max(np.abs(el))
     record_metric("box_shock_rel_disp_error", err_rel, 0.005, units="fraction of full scale")
     record_metric("box_shock_elastic_disp_error", err_el, 0.005, units="fraction of full scale")
     assert err_rel < 0.005 and err_el < 0.005
-    assert np.max(np.abs(res.disp_rel[:, test.control])) < 1e-9  # the table relative to itself
+    assert np.max(np.abs(res.disp_rel_mm[:, test.control])) < 1e-9  # the table relative to itself
 
 
 def test_box_shock_event_shapes_with_sensor_noise(shock, record_metric):
@@ -191,13 +191,13 @@ def test_box_shock_event_shapes_with_sensor_noise(shock, record_metric):
     shapes at the events match the truth (MAC >= 0.99) and the first event is the true peak."""
     d, sim = shock
     test = load_test(d)
-    res = run_transient(test, hp=10.0)
+    res = run_transient(test, highpass_hz=10.0)
     resp = test.responses
-    el = sim["shock"]["u_rel"] @ res.rigid_R.T
+    el = sim["shock"]["u_rel"] @ res.rigid_projector.T
     assert len(res.events) == 5
     true_peak = int(np.argmax(np.linalg.norm(el, axis=1)))
-    assert abs(res.events[0].index - true_peak) <= 1
-    worst = min(mac(res.disp_el[e.index, resp], el[e.index]) for e in res.events[:3])
+    assert abs(res.events[0].sample_index - true_peak) <= 1
+    worst = min(mac(res.disp_elastic_mm[e.sample_index, resp], el[e.sample_index]) for e in res.events[:3])
     record_metric("box_shock_event_mac_elastic_min", worst, 0.99, op=">")
     assert worst >= 0.99
     assert all(res.events[i].norm_mm >= res.events[i + 1].norm_mm for i in range(len(res.events) - 1))
@@ -229,11 +229,11 @@ def _rigid_test(shock_dir: Path):
 
 def test_rigid_motion_has_no_elastic_part(shock):
     test, b = _rigid_test(shock[0])
-    res = run_transient(test, hp=2.0)
+    res = run_transient(test, highpass_hz=2.0)
     resp = test.responses
-    assert np.max(np.abs(res.disp_rel[:, resp])) > 0.1  # there is relative (rigid) motion ...
-    assert np.max(np.abs(res.disp_el)) < 1e-9 * np.max(np.abs(res.disp_rel))  # ... and none of it is elastic
-    assert np.max(np.abs(res.acc_el)) < 1e-9 * np.max(np.abs(res.acc_rel))
+    assert np.max(np.abs(res.disp_rel_mm[:, resp])) > 0.1  # there is relative (rigid) motion ...
+    assert np.max(np.abs(res.disp_elastic_mm)) < 1e-9 * np.max(np.abs(res.disp_rel_mm))  # ... and none of it is elastic
+    assert np.max(np.abs(res.acc_elastic)) < 1e-9 * np.max(np.abs(res.acc_rel))
     assert np.allclose(res.table_acc, res.acc[:, test.control])
 
 
@@ -249,10 +249,10 @@ def test_inverted_or_skewed_control_gives_the_same_views(shock, direction):
     dirs = test.channel_dirs.copy()
     dirs[test.control] = d
     res = run_transient(dataclasses.replace(test, data=data, channel_dirs=dirs))
-    for name in ("disp_rel", "disp_el", "acc_rel", "table_disp"):
+    for name in ("disp_rel_mm", "disp_elastic_mm", "acc_rel", "table_disp_mm"):
         a, r = getattr(res, name), getattr(ref, name)
         assert np.max(np.abs(a - r)) < 1e-6 * np.max(np.abs(r)), name
-    assert [e.index for e in res.events] == [e.index for e in ref.events]
+    assert [e.sample_index for e in res.events] == [e.sample_index for e in ref.events]
 
 
 @pytest.mark.parametrize("scheme", ["average", "max"])
@@ -272,8 +272,8 @@ def test_several_controls_use_their_gain_corrected_average(shock, scheme):
         control_scheme=scheme,
     )
     res = run_transient(t2)
-    assert np.allclose(res.table_disp, ref.table_disp, rtol=0, atol=1e-9 * np.max(np.abs(ref.table_disp)))
-    assert np.allclose(res.disp_el[:, : ref.disp_el.shape[1]], ref.disp_el, atol=1e-9 * np.max(np.abs(ref.disp_el)))
+    assert np.allclose(res.table_disp_mm, ref.table_disp_mm, rtol=0, atol=1e-9 * np.max(np.abs(ref.table_disp_mm)))
+    assert np.allclose(res.disp_elastic_mm[:, : ref.disp_elastic_mm.shape[1]], ref.disp_elastic_mm, atol=1e-9 * np.max(np.abs(ref.disp_elastic_mm)))
 
 
 def _field(test):
@@ -297,19 +297,19 @@ def test_field_data_gives_the_absolute_view_only(shock, tmp_path):
     test = load_test(shock[0])
     field = _field(test)
     res = run_transient(field)
-    assert res.acc_rel is None and res.disp_el is None and res.rigid_R is None and res.table_acc is None
+    assert res.acc_rel is None and res.disp_elastic_mm is None and res.rigid_projector is None and res.table_acc is None
     assert res.event_view == "absolute" and res.events
     # Without the SVD, the absolute motion does not depend on the roles (with it, the subspace is
     # taken from the absolute rather than the elastic acceleration, so it differs).
     shaker = run_transient(test, svd=False)
     keep = [i for i in range(len(test.channel_names)) if i != test.control]
-    assert np.allclose(res.disp_raw, shaker.disp[:, keep])
+    assert np.allclose(res.disp_raw_mm, shaker.disp_mm[:, keep])
     # Field data: the noise matrix is I - P over the responses, from the absolute acceleration.
     N = res.svd_noise
-    assert res.svd and np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-12)
+    assert res.svd_applied and np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-12)
     resp = field.responses
     # Tolerances relative to the data: the products round differently with each BLAS (CI platforms).
-    assert np.allclose(res.disp[:, resp], res.disp_raw[:, resp] - res.disp_raw[:, resp] @ N, atol=1e-12 * np.abs(res.disp_raw).max())
+    assert np.allclose(res.disp_mm[:, resp], res.disp_raw_mm[:, resp] - res.disp_raw_mm[:, resp] @ N, atol=1e-12 * np.abs(res.disp_raw_mm).max())
     assert np.allclose(res.acc[:, resp], res.acc_raw[:, resp] - res.acc_raw[:, resp] @ N, atol=1e-12 * np.abs(res.acc_raw).max())
     assert np.allclose(np.eye(resp.size) - N, svd_projector(res.acc_raw[:, resp])[0], atol=1e-12)
     export_transient(res, tmp_path)
@@ -336,10 +336,10 @@ def test_find_events_largest_first_and_spaced():
 
 def test_window_sets_the_time_axis_and_keeps_the_events(shock):
     test = load_test(shock[0])
-    full = run_transient(test, hp=10.0)
-    win = run_transient(test, t0=0.05, t1=0.6, hp=10.0)
+    full = run_transient(test, highpass_hz=10.0)
+    win = run_transient(test, start_s=0.05, end_s=0.6, highpass_hz=10.0)
     assert win.t[0] == pytest.approx(0.05) and win.t.size == int(round(0.55 * test.fs))
-    assert win.window == pytest.approx((0.05, 0.6))
+    assert win.window_s == pytest.approx((0.05, 0.6))
     assert abs(win.events[0].t - full.events[0].t) <= 1 / test.fs
 
 
@@ -348,10 +348,10 @@ def test_window_sets_the_time_axis_and_keeps_the_events(shock):
 
 def test_window_shorter_than_two_high_pass_periods_warns(shock, recwarn):
     test = load_test(shock[0])
-    run_transient(test, hp=5.0)  # 1 s >= 2/5 s: no warning
+    run_transient(test, highpass_hz=5.0)  # 1 s >= 2/5 s: no warning
     assert not [w for w in recwarn if "2/hp" in str(w.message)]
     with pytest.warns(UserWarning, match=r"shorter than 2/hp = 0.4 s"):
-        run_transient(test, t0=0.08, t1=0.2, hp=5.0)
+        run_transient(test, start_s=0.08, end_s=0.2, highpass_hz=5.0)
 
 
 def test_cli_prints_the_short_window_warning_in_one_line(shock, tmp_path, capsys):
@@ -365,19 +365,19 @@ def test_cli_prints_the_short_window_warning_in_one_line(shock, tmp_path, capsys
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        (dict(hp=0.0), "hp must be"),
-        (dict(hp=3000.0), "hp must be"),
-        (dict(hp=float("nan")), "hp must be"),
-        (dict(hp=10.0, lp=5.0), "lp must lie"),
-        (dict(lp=2560.0), "lp must lie"),
-        (dict(t0=0.5, t1=0.5), "Window must"),
-        (dict(t0=-0.1), "Window must"),
-        (dict(t1=2.0), "Window must"),
-        (dict(t0=0.5, t1=0.51, hp=200.0), "at least 64"),
-        (dict(baseline=-1.0), "baseline must"),
-        (dict(baseline=5.0), "baseline must"),
+        (dict(highpass_hz=0.0), "highpass_hz must be"),
+        (dict(highpass_hz=3000.0), "highpass_hz must be"),
+        (dict(highpass_hz=float("nan")), "highpass_hz must be"),
+        (dict(highpass_hz=10.0, lowpass_hz=5.0), "lowpass_hz must lie"),
+        (dict(lowpass_hz=2560.0), "lowpass_hz must lie"),
+        (dict(start_s=0.5, end_s=0.5), "Window must"),
+        (dict(start_s=-0.1), "Window must"),
+        (dict(end_s=2.0), "Window must"),
+        (dict(start_s=0.5, end_s=0.51, highpass_hz=200.0), "at least 64"),
+        (dict(baseline_s=-1.0), "baseline_s must"),
+        (dict(baseline_s=5.0), "baseline_s must"),
         (dict(n_events=-1), "n_events must"),
-        (dict(min_spacing=-0.1), "min_spacing must"),
+        (dict(min_spacing_s=-0.1), "min_spacing_s must"),
     ],
 )
 def test_bad_options_are_rejected(shock, kwargs, message):
@@ -415,7 +415,7 @@ def test_export_writes_every_view_and_safe_csv(shock, tmp_path):
     assert {p.name for p in paths} == {"transient_results.npz", "transient_events.csv", "transient_time_histories.csv"}
     z = np.load(tmp_path / "transient_results.npz")
     assert {"t", "acc", "disp_mm", "acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_R", "table_acc", "event_t"} <= set(z.files)
-    assert np.array_equal(z["disp_elastic_mm"], res.disp_el) and float(z["hp"]) == res.hp and np.isnan(z["lp"])
+    assert np.array_equal(z["disp_elastic_mm"], res.disp_elastic_mm) and float(z["hp"]) == res.highpass_hz and np.isnan(z["lp"])
     rows = (tmp_path / "transient_events.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1 + 3 * test.responses.size
     assert rows[0].split(",")[-1] == "disp_elastic_mm"
@@ -441,7 +441,7 @@ def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
     data = _viewer_data(build_transient_viewer(res, tmp_path / "v.html", title="<i>t</i>", max_points=500))
     assert data["meta"]["title"] == "<i>t</i>" and data["meta"]["step"] == int(np.ceil(res.t.size / 500))
     assert len(data["t"]) <= 500 + len(res.events_svd) + len(res.events_raw)
-    assert data["meta"]["svd"] is True and data["meta"]["svdRank"] == res.svd_rank and data["meta"]["svdNDirections"] == res.svd_dirs
+    assert data["meta"]["svd"] is True and data["meta"]["svdRank"] == res.svd_rank and data["meta"]["svdNDirections"] == res.svd_n_directions
     N = np.array(data["svdNoise"])
     for events, key, svd in ((res.events_svd, "events", True), (res.events_raw, "eventsRaw", False)):
         assert len(data[key]) == len(events)
@@ -456,7 +456,7 @@ def test_viewer_embeds_decimated_data_with_the_events(shock, tmp_path):
                 el = el - N @ el
             assert np.linalg.norm(el) == pytest.approx(e.norm_mm, rel=1e-3)
     idx = np.rint((np.array(data["t"]) - res.t[0]) * test.fs).astype(int)  # the embedded samples
-    assert np.allclose(np.array(data["disp"]).T, res.disp_raw[idx], rtol=1e-6, atol=1e-6 * np.abs(res.disp_raw).max())
+    assert np.allclose(np.array(data["disp"]).T, res.disp_raw_mm[idx], rtol=1e-6, atol=1e-6 * np.abs(res.disp_raw_mm).max())
     assert len(data["acc"]) == len(test.channel_names) and data["meta"]["control"] == test.control
     off = _viewer_data(build_transient_viewer(run_transient(test, svd=False), tmp_path / "off.html", max_points=500))
     assert off["meta"]["svd"] is False and off["svdNoise"] == data["svdNoise"] and off["eventsRaw"] == data["eventsRaw"]
@@ -545,34 +545,34 @@ def test_svd_restores_the_event_shapes_at_a_low_high_pass(shock, record_metric):
     d, sim = shock
     test = load_test(d)
     resp = test.responses
-    raw, res = run_transient(test, hp=2.0, svd=False), run_transient(test, hp=2.0)
-    el = sim["shock"]["u_rel"] @ res.rigid_R.T
-    worst_raw = min(mac(raw.disp_el[e.index, resp], el[e.index]) for e in raw.events[:3])
-    worst = min(mac(res.disp_el[e.index, resp], el[e.index]) for e in res.events[:3])
+    raw, res = run_transient(test, highpass_hz=2.0, svd=False), run_transient(test, highpass_hz=2.0)
+    el = sim["shock"]["u_rel"] @ res.rigid_projector.T
+    worst_raw = min(mac(raw.disp_elastic_mm[e.sample_index, resp], el[e.sample_index]) for e in raw.events[:3])
+    worst = min(mac(res.disp_elastic_mm[e.sample_index, resp], el[e.sample_index]) for e in res.events[:3])
     record_metric("box_shock_event_mac_elastic_min_hp2_svd", worst, 0.99, op=">")
     assert worst_raw < 0.9 and worst >= 0.99
-    err_raw = np.sqrt(np.mean((raw.disp_el[:, resp] - el) ** 2))
-    err = np.sqrt(np.mean((res.disp_el[:, resp] - el) ** 2))
+    err_raw = np.sqrt(np.mean((raw.disp_elastic_mm[:, resp] - el) ** 2))
+    err = np.sqrt(np.mean((res.disp_elastic_mm[:, resp] - el) ** 2))
     assert err < 0.5 * err_raw  # rms error over the whole window at least halved
     true_peak = int(np.argmax(np.linalg.norm(el, axis=1)))
-    assert abs(res.events[0].index - true_peak) <= 1
+    assert abs(res.events[0].sample_index - true_peak) <= 1
 
 
 def test_svd_leaves_noise_free_data_unchanged(shock_clean):
     """Without noise the SVD changes the result by < 0.2 % of peak (it keeps 9 of 21 directions)."""
     test = load_test(shock_clean[0])
     with pytest.warns(UserWarning, match="shorter than 2/hp"):  # a negligible high-pass, on purpose
-        raw, res = run_transient(test, hp=0.1, svd=False), run_transient(test, hp=0.1)
-    assert 1 <= res.svd_rank < res.svd_dirs == test.responses.size - 6
-    for a, b in ((res.disp_el, raw.disp_el), (res.disp_rel, raw.disp_rel), (res.acc_el, raw.acc_el)):
+        raw, res = run_transient(test, highpass_hz=0.1, svd=False), run_transient(test, highpass_hz=0.1)
+    assert 1 <= res.svd_rank < res.svd_n_directions == test.responses.size - 6
+    for a, b in ((res.disp_elastic_mm, raw.disp_elastic_mm), (res.disp_rel_mm, raw.disp_rel_mm), (res.acc_elastic, raw.acc_elastic)):
         assert np.max(np.abs(a - b)) < 2e-3 * np.max(np.abs(b))
 
 
 def test_svd_off_keeps_the_raw_arrays_and_the_same_noise_matrix(shock):
     test = load_test(shock[0])
     on, off = run_transient(test), run_transient(test, svd=False)
-    assert on.svd and not off.svd and off.acc_raw is None and off.disp_raw is None
-    assert np.array_equal(off.acc, on.acc_raw) and np.array_equal(off.disp, on.disp_raw)
+    assert on.svd_applied and not off.svd_applied and off.acc_raw is None and off.disp_raw_mm is None
+    assert np.array_equal(off.acc, on.acc_raw) and np.array_equal(off.disp_mm, on.disp_raw_mm)
     assert np.array_equal(off.svd_noise, on.svd_noise) and off.svd_rank == on.svd_rank
     assert off.events == off.events_raw == on.events_raw and on.events == on.events_svd == off.events_svd
 
@@ -582,29 +582,29 @@ def test_one_noise_matrix_cleans_every_view(shock):
     rigid and table motion and the control channels are untouched."""
     test = load_test(shock[0])
     on, off = run_transient(test), run_transient(test, svd=False)
-    resp, N, R = test.responses, on.svd_noise, on.rigid_R
+    resp, N, R = test.responses, on.svd_noise, on.rigid_projector
     assert np.allclose(N, N.T) and np.allclose(N @ N, N, atol=1e-10) and np.allclose(R @ N, N, atol=1e-10)
     rigid = test.channel_dirs[resp] @ test.excitation_axis
     assert np.max(np.abs(N @ rigid)) < 1e-10 * np.linalg.norm(rigid)  # the table's translation is not noise
-    for a_on, a_off in ((on.acc, off.acc), (on.disp, off.disp), (on.acc_rel, off.acc_rel),
-                        (on.disp_rel, off.disp_rel), (on.acc_el, off.acc_el), (on.disp_el, off.disp_el)):
+    for a_on, a_off in ((on.acc, off.acc), (on.disp_mm, off.disp_mm), (on.acc_rel, off.acc_rel),
+                        (on.disp_rel_mm, off.disp_rel_mm), (on.acc_elastic, off.acc_elastic), (on.disp_elastic_mm, off.disp_elastic_mm)):
         scale = np.abs(a_off).max()
         assert np.allclose(a_on[:, resp], a_off[:, resp] - a_off[:, resp] @ N, atol=1e-12 * scale)
         assert np.array_equal(a_on[:, test.controls], a_off[:, test.controls])
     # same table motion removed (relative to the table displacement, ~16 mm here: a fixed 1e-12 mm
     # was within 25 % of plain rounding and failed on other BLAS builds in CI)
-    assert np.allclose(on.disp - on.disp_rel, off.disp - off.disp_rel, atol=1e-12 * np.abs(off.disp).max())
-    assert np.array_equal(on.table_disp, off.table_disp)
+    assert np.allclose(on.disp_mm - on.disp_rel_mm, off.disp_mm - off.disp_rel_mm, atol=1e-12 * np.abs(off.disp_mm).max())
+    assert np.array_equal(on.table_disp_mm, off.table_disp_mm)
     # the elastic view is the relative view projected on P
     P = R - N
-    assert np.allclose(on.disp_el[:, resp], off.disp_rel[:, resp] @ P, atol=1e-12 * np.abs(off.disp_rel).max())
+    assert np.allclose(on.disp_elastic_mm[:, resp], off.disp_rel_mm[:, resp] @ P, atol=1e-12 * np.abs(off.disp_rel_mm).max())
 
 
 def test_svd_rank_override(shock):
     test = load_test(shock[0])
     res = run_transient(test, svd_rank=6)
     assert res.svd_rank == 6 and res.svd_rank_auto != 6
-    assert np.trace(res.rigid_R - res.svd_noise) == pytest.approx(6.0)
+    assert np.trace(res.rigid_projector - res.svd_noise) == pytest.approx(6.0)
     with pytest.raises(ValueError, match="svd_rank must be an integer from 1 to 21"):
         run_transient(test, svd_rank=22)
 
@@ -633,7 +633,7 @@ def test_few_channel_directions_warn_unless_the_rank_is_set(shock):
     test = _few_channels(load_test(shock[0]), 12)
     with pytest.warns(UserWarning, match=r"Only \d+ independent channel directions"):
         res = run_transient(test)
-    assert 0 < res.svd_dirs < SVD_MIN_DIRECTIONS
+    assert 0 < res.svd_n_directions < SVD_MIN_DIRECTIONS
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_transient(test, svd_rank=2)
@@ -644,13 +644,13 @@ def test_svd_leaves_data_with_no_structure_unchanged(tmp_path):
     """A shock too weak to stand above the sensor noise: rank 0 would wipe out the elastic
     view and pick events from rounding residue, so the SVD warns and keeps every direction."""
     model = build_box_model()
-    write_test(tmp_path / "weak", model, simulate_shock(model, peak=0.01))
+    write_test(tmp_path / "weak", model, simulate_shock(model, peak_g=0.01))
     test = load_test(tmp_path / "weak")
     with pytest.warns(UserWarning, match="No channel direction stands above the noise"):
         res = run_transient(test)
     raw = run_transient(test, svd=False)
-    assert res.svd_rank_auto == 0 and res.svd_rank == res.svd_dirs and not res.svd_noise.any()
-    assert np.array_equal(res.disp_el, raw.disp_el) and res.events == raw.events
+    assert res.svd_rank_auto == 0 and res.svd_rank == res.svd_n_directions and not res.svd_noise.any()
+    assert np.array_equal(res.disp_elastic_mm, raw.disp_elastic_mm) and res.events == raw.events
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert run_transient(test, svd_rank=2).svd_rank == 2  # an explicit rank is used as given
@@ -658,7 +658,7 @@ def test_svd_leaves_data_with_no_structure_unchanged(tmp_path):
 
 def test_cli_reports_when_the_svd_finds_nothing(tmp_path, capsys):
     model = build_box_model()
-    write_test(tmp_path / "weak", model, simulate_shock(model, peak=0.01))
+    write_test(tmp_path / "weak", model, simulate_shock(model, peak_g=0.01))
     for extra, state in (([], "none"), (["--no-svd"], "off")):
         main(["transient", str(tmp_path / "weak"), "--out", str(tmp_path / "o"), *extra])
         out = capsys.readouterr().out
@@ -666,8 +666,8 @@ def test_cli_reports_when_the_svd_finds_nothing(tmp_path, capsys):
 
 
 def test_hand_built_results_without_svd_fields_export_and_view(shock, tmp_path):
-    res = dataclasses.replace(run_transient(load_test(shock[0]), svd=False), svd_noise=None, svd_s=None,
-                              events_raw=None, events_svd=None, svd_rank=0, svd_dirs=0)
+    res = dataclasses.replace(run_transient(load_test(shock[0]), svd=False), svd_noise=None, svd_singular_values=None,
+                              events_raw=None, events_svd=None, svd_rank=0, svd_n_directions=0)
     export_transient(res, tmp_path)
     z = np.load(tmp_path / "transient_results.npz")  # loads without allow_pickle
     assert not {"svd", "svd_s", "svd_noise"} & set(z.files)
@@ -680,13 +680,13 @@ def test_export_records_the_svd(shock, tmp_path):
     res = run_transient(test, n_events=2)
     export_transient(res, tmp_path / "on")
     z = np.load(tmp_path / "on" / "transient_results.npz")
-    assert bool(z["svd"]) and int(z["svd_rank"]) == res.svd_rank and int(z["svd_dirs"]) == res.svd_dirs
-    assert int(z["svd_rank_auto"]) == res.svd_rank_auto and np.array_equal(z["svd_s"], res.svd_s)
-    assert np.array_equal(z["svd_noise"], res.svd_noise) and np.array_equal(z["disp_elastic_mm"], res.disp_el)
+    assert bool(z["svd"]) and int(z["svd_rank"]) == res.svd_rank and int(z["svd_dirs"]) == res.svd_n_directions
+    assert int(z["svd_rank_auto"]) == res.svd_rank_auto and np.array_equal(z["svd_s"], res.svd_singular_values)
+    assert np.array_equal(z["svd_noise"], res.svd_noise) and np.array_equal(z["disp_elastic_mm"], res.disp_elastic_mm)
     off = run_transient(test, n_events=2, svd=False)
     export_transient(off, tmp_path / "off")
     z = np.load(tmp_path / "off" / "transient_results.npz")
-    assert not bool(z["svd"]) and np.array_equal(z["disp_elastic_mm"], off.disp_el)
+    assert not bool(z["svd"]) and np.array_equal(z["disp_elastic_mm"], off.disp_elastic_mm)
     # the time-history CSV keeps the samples of both event sets, as the viewer does
     hist = np.loadtxt(tmp_path / "off" / "transient_time_histories.csv", delimiter=",", skiprows=1)
     for e in off.events_svd + off.events_raw:
@@ -725,7 +725,7 @@ def test_cli_synth_shock_and_transient(tmp_path, capsys):
 
 
 def test_cli_transient_reports_bad_options_in_one_line(shock, tmp_path):
-    with pytest.raises(SystemExit, match=r"ods: error: hp must be"):
+    with pytest.raises(SystemExit, match=r"ods: error: highpass_hz must be"):
         main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--hp", "0"])
 
 
