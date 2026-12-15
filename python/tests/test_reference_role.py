@@ -215,17 +215,17 @@ def test_field_viewer_offers_the_absolute_view_only(both, tmp_path):
     res = both[3]
     d = _viewer_data(res, tmp_path / "v.html")
     assert d["meta"]["control"] == -1 and d["meta"]["reference"] == res.test.reference
-    assert d["meta"]["excitation"] == [] and d["rigidR"] == []
+    assert d["meta"]["excitation"] == [] and d["rigidProjector"] == []
     assert len(d["asd"]) == len(res.test.channel_names)  # the spectrum shows ASDs
-    assert d["resp"] == list(range(len(res.test.channel_names)))
-    assert d["meta"]["grms"] == pytest.approx(np.std(res.test.data[:, res.test.reference]), rel=1e-9)
+    assert d["responses"] == list(range(len(res.test.channel_names)))
+    assert d["meta"]["inputRms"] == pytest.approx(np.std(res.test.data[:, res.test.reference]), rel=1e-9)
 
 
 def test_shaker_viewer_data_has_every_view(both, tmp_path):
     res = both[2]
     d = _viewer_data(res, tmp_path / "v.html")
     assert d["meta"]["control"] == res.test.control == d["meta"]["reference"]
-    assert d["rigidR"] and "asd" not in d
+    assert d["rigidProjector"] and "asd" not in d
 
 
 def test_cli_runs_field_data_and_compares_with_the_truth(both, tmp_path, capsys):
@@ -250,4 +250,4 @@ def test_field_reference_on_a_base_node_is_used(both, tmp_path):
     res = run(load_test(d), df=4.0)
     data = _viewer_data(res, tmp_path / "v.html")
     ref = res.test.reference
-    assert str(res.test.channel_nodes[ref]) in data["proj"]  # the viewer draws node 100 from its sensor
+    assert str(res.test.channel_nodes[ref]) in data["projectors"]  # the viewer draws node 100 from its sensor

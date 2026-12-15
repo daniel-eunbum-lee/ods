@@ -178,7 +178,7 @@ so that the baseline IDs stay stable, and their children separate the clauses.
 | ID | Requirement | Parent need(s) | Method | Status | Detailed requirements |
 |---|---|---|---|---|---|
 | SYS-17 | `ods` shall write its results as tables and arrays with documented names, columns, keys and units | N-16 | T, I | Partly verified | DSR-OUT-01, DSR-OUT-02, DSR-IF-07 |
-| SYS-18 | `ods` shall write each result as one interactive viewer file that a reader can open and explore offline in a desktop browser without installing anything | N-15 | T, D | Partly verified | DSR-OUT-03, DSR-OUT-08, DSR-OUT-12, DSR-OUT-13, DSR-OUT-14, DSR-OUT-15, DSR-OUT-16 |
+| SYS-18 | `ods` shall write each result as one interactive viewer file that a reader can open and explore offline in a desktop browser without installing anything | N-15 | T, D | Partly verified | DSR-OUT-03, DSR-OUT-08, DSR-OUT-12, DSR-OUT-13, DSR-OUT-14, DSR-OUT-15, DSR-OUT-16, DSR-OUT-17 |
 | SYS-19 | The viewers shall export images and animations of the shapes for reports | N-16 | T | Verified | DSR-OUT-05, DSR-OUT-06, DSR-OUT-07, DSR-OUT-09, DSR-OUT-10, DSR-OUT-11 |
 
 ### 2.9 Input and output interfaces (IF)
@@ -387,6 +387,7 @@ as Verified for both languages ([section 1](#1-conventions)). DSR-OUT-02 (export
 | DSR-OUT-14 | SYS-18 | Both viewers shall set the camera from typed azimuth and elevation (wrapped to (−180°, 180°]) and zoom (clamped to 30–500 %), and ignore an invalid entry | Exact, repeatable views for reports | T | `test_typed_view_angles_and_their_sync_with_presets_drag_and_wheel` | Verified | R19 |
 | DSR-OUT-15 | SYS-18 | Elevation shall go all the way round by typing or dragging, with horizontal drag reversed when upside down | N-15 | T | `test_elevation_goes_all_the_way_round` | Verified | R19 |
 | DSR-OUT-16 | SYS-18 | The angle fields shall follow presets, dragging, the wheel and double-click; the matching preset shall be lit; image captions shall record the angles | Views are reproducible from the caption | T | `test_typed_view_angles_and_their_sync_with_presets_drag_and_wheel` | Verified | R19 |
+| DSR-OUT-17 *(new)* | SYS-18 | A viewer page shall read no data key that its writer does not emit, other than the keys the writer leaves out on purpose for that kind of test (`tableScale` with one control or field data, `tableAcc` and `tableDisp` with field data); after the export buttons, every view, peak or event, a channel picked in the table and a plot tooltip, its header, readouts, peak or event list and tooltip shall not show `undefined` or `NaN` | The writers (Python and MATLAB) and the page script name the same keys; a key renamed on one side only reads as undefined without an error (#35 step 5) | T | `test_viewer_reads_only_data_keys_the_writer_emits` | Verified (Py) | — |
 
 ### 3.9 Input and output interfaces (IF)
 
@@ -517,12 +518,12 @@ whether the existing code complies.
 
 ## 4. Gap report
 
-Counts: 41 system requirements, 148 detailed requirements.
+Counts: 41 system requirements, 149 detailed requirements.
 
 | Status | SYS | DSR |
 |---|---:|---:|
 | Verified | 14 | 79 |
-| Verified (Py) | 10 | 27 |
+| Verified (Py) | 10 | 28 |
 | Verified (Py), MATLAB gap | 1 | 8 |
 | Partly verified | 3 | 7 |
 | Implemented, unverified | 5 | 7 |

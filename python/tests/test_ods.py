@@ -196,7 +196,7 @@ def test_export_and_viewer(synthetic_results, tmp_path):
     assert z["peak_shapes_mm_per_unit"].shape == (len(res.peaks), len(test.channel_names))
     html = build_viewer(res, tmp_path / "v.html").read_text(encoding="utf-8")
     assert "/*__ODS_DATA__*/" not in html
-    assert '"rigidR"' in html and '"peaks"' in html
+    assert '"rigidProjector"' in html and '"peaks"' in html
 
 
 def test_csv_input_matches_npz(tmp_path):
@@ -320,7 +320,7 @@ def test_viewer_reports_table_rms_for_skewed_control(synthetic_results, tmp_path
     dirs[test.control] = [0.6, 0.0, 0.8]
     skewed = run(dataclasses.replace(test, data=data, channel_dirs=dirs), df=1.25)
     html = build_viewer(skewed, tmp_path / "v.html").read_text(encoding="utf-8")
-    grms = json.loads(re.search(r'"grms": ?([0-9.eE+-]+)', html).group(1))
+    grms = json.loads(re.search(r'"inputRms": ?([0-9.eE+-]+)', html).group(1))
     assert grms == pytest.approx(np.std(test.data[:, test.control]), rel=1e-6)
 
 

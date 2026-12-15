@@ -388,7 +388,7 @@ function testMultiControl()
     asdHead = regexp(ods.readText(fullfile(d, 'out', 'asd.csv')), '\n', 'split');
     check(~isempty(regexp(asdHead{1}, ',control_max_g\^2/Hz$', 'once')), 'asd.csv control column: %s', asdHead{1});
     html = ods.readText(ods.buildViewer(res, fullfile(d, 'out', 'v.html'), 'multi'));
-    check(~isempty(strfind(html, '"controls":[0,1,29],"scheme":"max"')) && ~isempty(strfind(html, '"scale":[')), ...
+    check(~isempty(strfind(html, '"controls":[0,1,29],"controlScheme":"max"')) && ~isempty(strfind(html, '"tableScale":[')), ...
         'viewer meta has controls, scheme and scale'); %#ok<STREMP>
 
     % Identical controls (exact copies of CTRL, one inverted): s = 1 and the one-control result
@@ -834,7 +834,7 @@ function testTransientSvd()
     check(m.svd && m.svd_rank == on.svdRank && m.svd_dirs == on.svdDirs, 'svd fields saved');
     checkClose(m.svd_noise, N, 0, 0, 'noise matrix saved');
     html = ods.readText(ods.buildTransientViewer(off, fullfile(d, 'v.html')));
-    check(~isempty(strfind(html, '"svd":false')) && ~isempty(strfind(html, '"svdN":[[')) ...
+    check(~isempty(strfind(html, '"svd":false')) && ~isempty(strfind(html, '"svdNoise":[[')) ...
         && ~isempty(strfind(html, '"eventsRaw":[')), 'viewer gets the switch data, opening off'); %#ok<STREMP>
 end
 
@@ -952,7 +952,7 @@ function testEndToEndSynthetic()
     check(numel(files) == 5, 'export file count');
     html = ods.readText(ods.buildViewer(res, fullfile(out, 'v.html'), 'test'));
     check(isempty(strfind(html, '/*__ODS_DATA__*/')), 'placeholder replaced'); %#ok<STREMP>
-    check(~isempty(strfind(html, '"rigidR"')), 'viewer data embedded'); %#ok<STREMP>
+    check(~isempty(strfind(html, '"rigidProjector"')), 'viewer data embedded'); %#ok<STREMP>
     rmdir(d, 's');
 end
 

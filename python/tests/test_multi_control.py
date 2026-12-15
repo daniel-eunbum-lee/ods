@@ -247,16 +247,16 @@ def _viewer_data(res, path: Path) -> dict:
 def test_viewer_gets_controls_scheme_and_scale(multi, tmp_path):
     d = _viewer_data(multi, tmp_path / "v.html")
     t, sp = multi.test, multi.spectra
-    assert d["meta"]["controls"] == t.controls.tolist() and d["meta"]["scheme"] == "max"
+    assert d["meta"]["controls"] == t.controls.tolist() and d["meta"]["controlScheme"] == "max"
     assert d["meta"]["control"] == t.control
-    assert len(d["scale"]) == len(d["f"]) and max(d["scale"]) <= 1 + 1e-9
+    assert len(d["tableScale"]) == len(d["f"]) and max(d["tableScale"]) <= 1 + 1e-9
     df = sp.f[1] - sp.f[0]
-    assert d["meta"]["grms"] == pytest.approx(np.sqrt(multi.G_ctrl[1:].sum() * df), rel=1e-9)
+    assert d["meta"]["inputRms"] == pytest.approx(np.sqrt(multi.G_ctrl[1:].sum() * df), rel=1e-9)
 
 
 def test_single_control_viewer_has_no_scale(single, tmp_path):
     d = _viewer_data(single, tmp_path / "v.html")
-    assert "scale" not in d and d["meta"]["controls"] == [single.test.control]
+    assert "tableScale" not in d and d["meta"]["controls"] == [single.test.control]
 
 
 def test_cli_runs_a_multi_control_test(tmp_path, capsys):
@@ -287,4 +287,4 @@ def test_a_control_missing_from_the_time_data_is_rejected(tmp_path):
 def test_field_viewer_scheme_is_none(tmp_path):
     res = run(load_test(TESTDATA / "data" / "parity-field"), **OPTS)
     d = _viewer_data(res, tmp_path / "v.html")
-    assert d["meta"]["scheme"] == "none" and d["meta"]["controls"] == []
+    assert d["meta"]["controlScheme"] == "none" and d["meta"]["controls"] == []

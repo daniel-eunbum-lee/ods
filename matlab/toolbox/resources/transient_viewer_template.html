@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- The policy allows only the script below, by its SHA-256. After editing that script, update the hash
      (python/tests/test_input_safety.py::test_viewer_csp_allows_only_its_own_script prints the new one). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Z81ABqRTGuvwSFU8CScFyCb09wnXaNfT2Eemk22AofY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QYXSqj1Tp5Mg+qTkvCfgZMyW35c8GtjcYXxWiWdO6KY='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Transient ODS Viewer</title>
 <style>
@@ -192,16 +192,16 @@ tbody tr { cursor: pointer; }
 "use strict";
 const D = JSON.parse(document.getElementById("ods-data").textContent);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const NT = D.t.length, NCH = D.ch.length;
+const NT = D.t.length, NCH = D.channels.length;
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // A shaker test has a control (table) channel: absolute, relative and elastic views. Field data
 // (control = -1) has no known table motion, so Absolute only.
 const HAS_CTRL = D.meta.control >= 0;
 const CTRLS = D.meta.controls || [];
-const resp = D.resp;
+const resp = D.responses;
 // SVD noise removal: view_clean = view - view[resp] N over the response channels (N symmetric).
 // The page embeds the raw data, N and the events of both states, so it can switch either way.
-const SVD_N = D.svdN || [];
+const SVD_N = D.svdNoise || [];
 const EVENTS = { true: D.events, false: D.eventsRaw || D.events };
 const HAS_SVD = SVD_N.length === resp.length && resp.length > 0;
 
@@ -212,11 +212,11 @@ const S = {
   yaw: -35 * Math.PI / 180, pitch: 22 * Math.PI / 180, zoom: 1, labels: false, selCh: -1, tPlay: 0,
 };
 D.events = EVENTS[S.svd];
-S.k = D.events.length ? D.events[0].i : 0;
+S.k = D.events.length ? D.events[0].sample : 0;
 
 // ---------- numerics ----------
 /** d.e for each channel: the table's contribution to an absolute reading. */
-const dDotE = D.ch.map(c => HAS_CTRL ? c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2] : 0);
+const dDotE = D.channels.map(c => HAS_CTRL ? c.dir[0] * D.meta.excitation[0] + c.dir[1] * D.meta.excitation[1] + c.dir[2] * D.meta.excitation[2] : 0);
 /**
  * Per-view channel time histories, built once per (view, quantity):
  *  abs: as measured (filtered);  rel: x - (d.e) x_table;  el: R rel over the response channels;
@@ -234,7 +234,7 @@ function viewArrays(mode, qty) {
   const out = src.map(a => Float64Array.from(a));
   if (mode !== "abs") for (let c = 0; c < NCH; c++) if (dDotE[c]) for (let k = 0; k < NT; k++) out[c][k] -= dDotE[c] * table[k];
   if (mode === "el") {
-    const R = D.rigidR;
+    const R = D.rigidProjector;
     const el = resp.map(() => new Float64Array(NT));
     resp.forEach((_, a) => resp.forEach((cb, b) => {
       const w = R[a][b]; if (w === 0) return;
@@ -267,10 +267,10 @@ function nodeVectors(k) {
       out.set(n.id, { u: D.meta.excitation.map(e => e * a), measured: true });
       continue;
     }
-    const pr = D.proj[n.id];
+    const pr = D.projectors[n.id];
     if (!pr) { out.set(n.id, { u: [0, 0, 0], measured: false }); continue; }
     const u = [0, 0, 0];
-    pr.idx.forEach((c, j) => { for (let a = 0; a < 3; a++) u[a] += pr.P[a][j] * v[c][k]; });
+    pr.channelIdx.forEach((c, j) => { for (let a = 0; a < 3; a++) u[a] += pr.P[a][j] * v[c][k]; });
     out.set(n.id, { u, measured: true });
   }
   return out;
@@ -293,7 +293,7 @@ function windowMax() {
   let m = 0;
   const step = Math.max(1, Math.floor(NT / 600));
   for (let k = 0; k < NT; k += step) for (const [, n] of nodeVectors(k)) m = Math.max(m, Math.hypot(...n.u));
-  for (const e of D.events) for (const [, n] of nodeVectors(e.i)) m = Math.max(m, Math.hypot(...n.u));
+  for (const e of D.events) for (const [, n] of nodeVectors(e.sample)) m = Math.max(m, Math.hypot(...n.u));
   return (scaleCache[key] = m);
 }
 
@@ -448,7 +448,7 @@ function drawHist() {
   ctx.lineWidth = 2; ctx.strokeStyle = css("--series-1"); line(nrm);
   ctx.textAlign = "center";
   D.events.forEach((e, i) => {
-    const x = xOf(D.t[e.i], w), y = histY(nrm[e.i]);
+    const x = xOf(D.t[e.sample], w), y = histY(nrm[e.sample]);
     ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * Math.PI); ctx.fillStyle = css("--series-1"); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = css("--surface-1"); ctx.stroke();
     ctx.fillStyle = css("--text-secondary"); ctx.fillText(String(i + 1), x, y - 8);
@@ -477,7 +477,7 @@ function drawOverlay() {
     if (hoverX < PAD.l || hoverX > r.width - PAD.r) { tip.style.display = "none"; drawOverlay(); return; }
     const k = kOfT(tOfX(hoverX, r.width));
     tip.innerHTML = `<b>${fmtT(D.t[k])}</b> · norm ${esc(fmtVal(normCurve()[k]))}` +
-      (S.selCh >= 0 ? ` · ${esc(D.ch[S.selCh].name)} ${esc(fmtVal(viewArrays(S.mode, S.qty)[S.selCh][k]))}` : "");
+      (S.selCh >= 0 ? ` · ${esc(D.channels[S.selCh].name)} ${esc(fmtVal(viewArrays(S.mode, S.qty)[S.selCh][k]))}` : "");
     tip.style.display = "block";
     tip.style.left = Math.min(hoverX + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "6px";
     drawOverlay();
@@ -486,7 +486,7 @@ function drawOverlay() {
   ov.addEventListener("click", (e) => {
     const r = ov.getBoundingClientRect(), x = e.clientX - r.left;
     let k = kOfT(tOfX(x, r.width));
-    for (const ev of D.events) if (Math.abs(xOf(D.t[ev.i], r.width) - x) < 6) k = ev.i;
+    for (const ev of D.events) if (Math.abs(xOf(D.t[ev.sample], r.width) - x) < 6) k = ev.sample;
     select(k);
   });
 })();
@@ -499,7 +499,7 @@ function dirLabel(d) {
 }
 function updateTable() {
   const va = viewArrays(S.mode, "acc"), vd = viewArrays(S.mode, "disp");
-  document.getElementById("tbody").innerHTML = D.ch.map((ch, c) =>
+  document.getElementById("tbody").innerHTML = D.channels.map((ch, c) =>
     `<tr data-c="${c}" class="${c === S.selCh ? "sel" : ""}"><td>${esc(ch.name)}${CTRLS.includes(c) ? " (control)" : ""}</td><td>${ch.node}</td><td>${dirLabel(ch.dir)}</td>` +
     `<td>${va[c][S.k].toPrecision(4)}</td><td>${vd[c][S.k].toPrecision(4)}</td></tr>`).join("");
 }
@@ -508,15 +508,15 @@ document.getElementById("tbody").addEventListener("click", (e) => {
   const c = +tr.dataset.c;
   S.selCh = (S.selCh === c || !resp.includes(c)) ? -1 : c;
   document.getElementById("keySel").style.display = S.selCh >= 0 ? "" : "none";
-  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.ch[S.selCh].name : "";
+  document.getElementById("keySelName").textContent = S.selCh >= 0 ? D.channels[S.selCh].name : "";
   updateTable(); drawHist();
 });
 function renderEvents() {
   const el = document.getElementById("events");
   if (!D.events.length) { el.innerHTML = '<div class="hint">No events: the window holds no local maximum of the deflection.</div>'; return; }
   el.innerHTML = D.events.map((e, i) =>
-    `<button class="peak${e.i === S.k ? " on" : ""}" data-k="${e.i}"><span class="n">${i + 1}</span><span class="f">${fmtT(e.t)}</span>` +
-    `<span class="s">${esc(fmtLenMm(e.norm))}</span></button>`).join("");
+    `<button class="peak${e.sample === S.k ? " on" : ""}" data-k="${e.sample}"><span class="n">${i + 1}</span><span class="f">${fmtT(e.t)}</span>` +
+    `<span class="s">${esc(fmtLenMm(e.normMm))}</span></button>`).join("");
   el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => select(+b.dataset.k)));
 }
 function fmtLenMm(v) { const a = Math.abs(v); return a >= 1 ? v.toPrecision(3) + " mm" : a >= 1e-3 ? (v * 1e3).toPrecision(3) + " µm" : (v * 1e6).toPrecision(3) + " nm"; }
@@ -565,7 +565,7 @@ if (!HAS_CTRL) {
 }
 document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
 document.getElementById("eventHint").textContent =
-  `Instants of largest ${D.meta.event_view} displacement (channel norm over the response channels), at least ${(D.meta.min_spacing * 1e3).toPrecision(3)} ms apart.`;
+  `Instants of largest ${D.meta.eventView} displacement (channel norm over the response channels), at least ${(D.meta.minSpacingS * 1e3).toPrecision(3)} ms apart.`;
 const playBtn = document.getElementById("play");
 function togglePlay() {
   S.playing = !S.playing;
@@ -654,8 +654,10 @@ window.addEventListener("keydown", (e) => {
 const m = D.meta;
 document.getElementById("meta").textContent =
   `${m.title} · ${HAS_CTRL ? "input along " + ["X", "Y", "Z"][m.excitation.findIndex(v => Math.abs(v) > 0.5)] + (CTRLS.length > 1 ? ` (${CTRLS.length} controls, table = their average)` : "") : "no control: absolute view only"} · ` +
-  `fs ${m.fs} Hz · window ${m.window[0]}–${m.window[1]} s · high-pass ${m.hp} Hz` + (m.lp ? ` · low-pass ${m.lp} Hz` : "") +
-  ` · baseline ${m.baseline} s` + (HAS_SVD ? ` · SVD keeps ${m.svd_rank} of ${m.svd_dirs} directions` : "") + (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.n_samples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
+  `fs ${m.fs} Hz · window ${m.windowS[0]}–${m.windowS[1]} s · high-pass ${m.highpassHz} Hz` +
+  (m.lowpassHz ? ` · low-pass ${m.lowpassHz} Hz` : "") +
+  ` · baseline ${m.baselineS} s` + (HAS_SVD ? ` · SVD keeps ${m.svdRank} of ${m.svdNDirections} directions` : "") +
+  (m.step > 1 ? ` · showing 1 in ${m.step} of ${m.nSamples} samples (plus the events)` : "") + ` · ${resp.length} response channels`;
 
 // ---------- export (shared) ----------
 // Identical in viewer_template.html and transient_viewer_template.html (a test compares them).
@@ -893,7 +895,7 @@ const QTY_NAME = { disp: "displacement", acc: "acceleration" };
 const readoutText = () => [...document.querySelectorAll(".readout > span:not(.legend3d)")]
   .map(e => e.textContent.replace(/\s+/g, " ").trim()).join(" · ");
 const stem = (what) => fileStem([m.title, "t" + D.t[S.k].toFixed(4) + "s", MODE_NAME[S.mode], S.qty, what]);
-const head = () => `${m.title} · ${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}` + (S.svd ? ` · SVD rank ${m.svd_rank}` : "");
+const head = () => `${m.title} · ${MODE_NAME[S.mode]} ${QTY_NAME[S.qty]}` + (S.svd ? ` · SVD rank ${m.svdRank}` : "");
 const histLayers = () => [document.getElementById("hist"), document.getElementById("histOv")];
 document.getElementById("png3d").onclick = () => savePng([[cv3]], [`${head()} · ${viewTag()}`, readoutText()], stem("shape"));
 document.getElementById("pngHist").onclick = () =>
