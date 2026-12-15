@@ -146,10 +146,10 @@ def build_transient_viewer(res, out_path: Path, title: str = "Shock test", max_p
     and both event lists, so the page can switch the cleaning on and off; it opens in the state
     ``res.svd`` names.
     """
-    from .transient import all_events, display_indices
+    from .transient import all_events, transient_display_indices
 
     test = res.test
-    display_samples = display_indices(res.t.size, all_events(res), max_points)
+    display_samples = transient_display_indices(res.t.size, all_events(res), max_points)
     display_position = {int(i): j for j, i in enumerate(display_samples)}
     decimation_step = max(1, int(np.ceil(res.t.size / max_points)))
     # The cleaning is a projection (N is idempotent), so the raw arrays cannot be rebuilt from the

@@ -4,7 +4,7 @@ function [acc, dsp] = integrateAccel(x, fs, hp, lp, units, nBaseline)
 %     hp, lp     : filter corners, Hz (lp [] for none), see ods.transientFilter
 %     units      : 'g' (converted with g0) or anything else for m/s^2
 %     nBaseline  : > 0 subtracts each column's mean over its first nBaseline samples
-%   Steps (the same as Python's ods.transient.integrate_and_filter): baseline, a raised-cosine
+%   Steps (the same as Python's ods.transient.filter_and_integrate): baseline, a raised-cosine
 %   taper over 2 % at each end, zero padding to a power of two >= 2N so the circular FFT does
 %   not wrap the response onto itself, then H(f) and, for displacement, division by -w^2.
     if nargin < 4, lp = []; end

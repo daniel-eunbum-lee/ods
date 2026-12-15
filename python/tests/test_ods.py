@@ -46,7 +46,7 @@ def test_h1_recovers_sdof_transmissibility():
     f_full = np.fft.rfftfreq(n, 1 / fs)
     x = np.fft.irfft(np.fft.rfft(b) * sdof_T(f_full, fn, zeta), n=n)
     x += 1e-3 * rng.standard_normal(n)  # response noise: H1 should be unbiased by it
-    sp = compute_spectra(np.column_stack([b, x]), control=0, fs=fs, nfft=2048)
+    sp = compute_spectra(np.column_stack([b, x]), reference=0, fs=fs, nfft=2048)
 
     band = (sp.f > 10) & (sp.f < 800)
     T_true = sdof_T(sp.f[band], fn, zeta)
@@ -62,7 +62,7 @@ def test_csd_broadcasting_matches_per_channel_loop():
     rng = np.random.default_rng(1)
     data = rng.standard_normal((8192, 3))
     data[:, 1] += 0.5 * data[:, 0]
-    sp = compute_spectra(data, control=0, fs=1000.0, nfft=512)
+    sp = compute_spectra(data, reference=0, fs=1000.0, nfft=512)
     for c in range(3):
         _, gbx = scipy.signal.csd(data[:, 0], data[:, c], fs=1000.0, window="hann", nperseg=512, noverlap=256)
         _, gbb = scipy.signal.welch(data[:, 0], fs=1000.0, window="hann", nperseg=512, noverlap=256)

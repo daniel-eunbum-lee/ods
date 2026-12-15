@@ -19,21 +19,23 @@ class Peak:
     mpc: float  # modal phase collinearity of the absolute shape, 1 = real (standing)
 
 
-def relative_transmissibility(T: np.ndarray, dirs: np.ndarray, excitation: np.ndarray, scale: np.ndarray | None = None) -> np.ndarray:
-    """Remove the rigid table motion: T_rel = T - d.e per channel.
+def relative_transmissibility(
+    T: np.ndarray, channel_dirs: np.ndarray, excitation_axis: np.ndarray, table_scale: np.ndarray | None = None
+) -> np.ndarray:
+    """Remove the rigid table motion: T_rel = T - d.e per channel (d = ``channel_dirs``, e = ``excitation_axis``).
 
     A sensor along the excitation axis sees the table motion at T = 1, so T - 1 is the
     motion relative to the fixture. A cross-axis sensor (d.e = 0) has nothing to
     subtract; a skewed sensor subtracts its projection. ``T`` is (nf, nch).
 
-    ``scale`` (nf,) is the table motion per unit of T's input when that is not 1: with
-    several controls T is per unit of the combined control level, and the table moves s(f).
+    ``table_scale`` (nf,) is the table motion per unit of T's input when that is not 1: with
+    several controls T is per unit of the combined control level, and the table moves ``table_scale``(f).
     """
-    table_projection = (dirs @ excitation)[None, :]
-    return T - (table_projection if scale is None else scale[:, None] * table_projection)
+    table_projection = (channel_dirs @ excitation_axis)[None, :]
+    return T - (table_projection if table_scale is None else table_scale[:, None] * table_projection)
 
 
-def accel_to_displacement(A: np.ndarray, f: np.ndarray, units: str = "g") -> np.ndarray:
+def accel_to_displacement(accel: np.ndarray, f: np.ndarray, units: str = "g") -> np.ndarray:
     """Acceleration (per unit input) -> displacement in mm (per unit input).
 
     In the frequency domain x = a / (-w^2). The DC bin is set to 0 rather than inf.
@@ -43,7 +45,7 @@ def accel_to_displacement(A: np.ndarray, f: np.ndarray, units: str = "g") -> np.
     w2 = (2 * np.pi * np.asarray(f, dtype=float)) ** 2
     with np.errstate(divide="ignore", invalid="ignore"):
         accel_to_mm = np.where(w2 > 0, -to_si * 1e3 / w2, 0.0)
-    return A * (accel_to_mm[:, None] if A.ndim == 2 else accel_to_mm)
+    return accel * (accel_to_mm[:, None] if accel.ndim == 2 else accel_to_mm)
 
 
 def mpc(shape: np.ndarray) -> float:
@@ -78,11 +80,11 @@ def find_peaks(
     prominence_db: float = 3.0,
     min_coh: float = 0.5,
     min_spacing_hz: float = 3.0,
-    power: np.ndarray | None = None,
+    channel_power: np.ndarray | None = None,
 ) -> list[Peak]:
     """Pick ODS frequencies from the channel-norm of the *absolute* transmissibility.
 
-    ``power`` (nf, k), if given, replaces |T|^2 as the per-channel power, both for the
+    ``channel_power`` (nf, k), if given, replaces |T|^2 as the per-channel power, both for the
     indicator and for the coherence weights; MPC still comes from ``T``. Field data passes
     the response ASDs here, because its T is a ratio to another response channel, whose
     peaks mark dips in the reference as much as resonances of the structure.
@@ -95,8 +97,8 @@ def find_peaks(
     The coherence gate is weighted by |T|^2, i.e. it asks "are the channels that carry
     this shape trustworthy?"; a plain mean is dragged down by quiet, noise-floor channels.
     """
-    power = np.abs(T) ** 2 if power is None else np.asarray(power, dtype=float)
-    indicator = np.sqrt(power.sum(axis=1))
+    channel_power = np.abs(T) ** 2 if channel_power is None else np.asarray(channel_power, dtype=float)
+    indicator = np.sqrt(channel_power.sum(axis=1))
     indicator_db = 20 * np.log10(np.maximum(indicator, 1e-12))
     in_band = (f >= band[0]) & (f <= band[1])
     bin_spacing_hz = f[1] - f[0]
@@ -108,7 +110,7 @@ def find_peaks(
         prominence=prominence_db,
         distance=max(1, int(np.floor(min_spacing_hz / bin_spacing_hz + 0.5))),
     )
-    weighted_coh = (power * coh).sum(axis=1) / np.maximum(power.sum(axis=1), 1e-30)
+    weighted_coh = (channel_power * coh).sum(axis=1) / np.maximum(channel_power.sum(axis=1), 1e-30)
     peaks = []
     for bin_index in peak_bins:
         if in_band[bin_index] and weighted_coh[bin_index] >= min_coh:
@@ -116,7 +118,7 @@ def find_peaks(
     return peaks
 
 
-def rigid_body_projector(positions: np.ndarray, dirs: np.ndarray) -> np.ndarray:
+def rigid_body_projector(positions: np.ndarray, channel_dirs: np.ndarray) -> np.ndarray:
     """Matrix R (k x k) that removes least-squares 6-DOF rigid-body motion from k channels.
 
     A rigid motion (translation t, small rotation theta) is read by a sensor at p with
@@ -126,8 +128,8 @@ def rigid_body_projector(positions: np.ndarray, dirs: np.ndarray) -> np.ndarray:
     six rigid-body DOFs; with fewer, the pseudo-inverse removes what is observable.
     """
     p = positions - positions.mean(axis=0)
-    A = np.hstack([dirs, np.cross(p, dirs)])
-    return np.eye(len(dirs)) - A @ np.linalg.pinv(A, rcond=1e-8)
+    A = np.hstack([channel_dirs, np.cross(p, channel_dirs)])
+    return np.eye(len(channel_dirs)) - A @ np.linalg.pinv(A, rcond=1e-8)
 
 
 def node_projectors(
