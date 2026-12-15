@@ -32,7 +32,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import numpy as np
 
-_AXIS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+_AXIS_VECTORS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 _TIME_SUFFIXES = (".npz", ".mat", ".csv")
 # Opening these on Windows reaches a device, whatever the folder or extension (NUL.csv is NUL).
 _WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
@@ -114,14 +114,14 @@ class TestData:
 
 def parse_direction(text: str) -> np.ndarray:
     """'+X', '-z', 'Y' or 'dx dy dz' -> unit vector."""
-    s = text.strip().upper()
-    if s.lstrip("+-") in _AXIS:
-        sign = -1.0 if s.startswith("-") else 1.0
-        return sign * np.array(_AXIS[s.lstrip("+-")])
-    v = np.array([float(p) for p in s.replace(",", " ").split()])
-    if v.shape != (3,) or not np.linalg.norm(v) > 0:
+    spec = text.strip().upper()
+    if spec.lstrip("+-") in _AXIS_VECTORS:
+        sign = -1.0 if spec.startswith("-") else 1.0
+        return sign * np.array(_AXIS_VECTORS[spec.lstrip("+-")])
+    vector = np.array([float(part) for part in spec.replace(",", " ").split()])
+    if vector.shape != (3,) or not np.linalg.norm(vector) > 0:
         raise ValueError(f"Bad direction {text!r}: use +X/-Y/Z or three components")
-    return v / np.linalg.norm(v)
+    return vector / np.linalg.norm(vector)
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
@@ -188,19 +188,19 @@ def npz_bytes(path: Path, keys: tuple[str, ...], numeric: str | None = None) -> 
     caught; for the ``numeric`` key the .npy header's shape also counts, as float64 after conversion.
     """
     total = 0
-    with zipfile.ZipFile(path) as zf:
-        names = set(zf.namelist())
+    with zipfile.ZipFile(path) as zip_file:
+        names = set(zip_file.namelist())
         for key in keys:
             member = key if key in names else f"{key}.npy" if f"{key}.npy" in names else None
             if member is None:
                 continue
-            nbytes = zf.getinfo(member).file_size
+            nbytes = zip_file.getinfo(member).file_size
             if key == numeric:
-                with zf.open(member) as fh:
+                with zip_file.open(member) as fh:
                     try:
                         version = np.lib.format.read_magic(fh)
-                        read = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
-                        shape, _, _ = read(fh)
+                        read_header = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+                        shape, _, _ = read_header(fh)
                         nbytes = max(nbytes, math.prod(shape) * 8)
                     except ValueError:
                         pass  # not a .npy member: np.load hands back raw bytes, bounded by file_size
@@ -210,10 +210,10 @@ def npz_bytes(path: Path, keys: tuple[str, ...], numeric: str | None = None) -> 
 
 def _csv_data_bytes(path: Path) -> int:
     """Estimated float64 size of a time CSV: rows (file size / median line length) x columns."""
-    cap = 1 << 20  # a file with no line breaks must not be read whole just to estimate its size
+    max_line_bytes = 1 << 20  # a file with no line breaks must not be read whole just to estimate its size
     with open(path, "rb") as fh:
-        header = fh.readline(cap)
-        sample = [line for line in (fh.readline(cap) for _ in range(200)) if line.strip()]
+        header = fh.readline(max_line_bytes)
+        sample = [line for line in (fh.readline(max_line_bytes) for _ in range(200)) if line.strip()]
     if not sample:
         return 0
     row_len = sorted(len(line) for line in sample)[len(sample) // 2]
@@ -229,9 +229,9 @@ def _load_time(path: Path, fs_meta: float | None) -> tuple[np.ndarray, list[str]
         wanted = ("data", "channels", "fs")
         listed = [(name, shape, cls) for name, shape, cls in scipy.io.whosmat(path) if name in wanted]
         names_seen = [name for name, _, _ in listed]
-        dup = sorted({n for n in names_seen if names_seen.count(n) > 1})
-        if dup:  # loadmat reads the first copy, so a second, small one could hide a huge first
-            raise ValueError(f"{path.name} holds more than one variable named {', '.join(dup)}")
+        duplicates = sorted({n for n in names_seen if names_seen.count(n) > 1})
+        if duplicates:  # loadmat reads the first copy, so a second, small one could hide a huge first
+            raise ValueError(f"{path.name} holds more than one variable named {', '.join(duplicates)}")
         for name, _, cls in listed:
             # A cell's listed shape says nothing about what it holds, so only plain numeric
             # data/fs count correctly. channels may be a cell: its strings are not bounded here
@@ -239,16 +239,16 @@ def _load_time(path: Path, fs_meta: float | None) -> tuple[np.ndarray, list[str]
             if cls not in (_MAT_TEXT if name == "channels" else _MAT_NUMERIC):
                 raise ValueError(f"{path.name}: variable {name!r} has class {cls}")
         _check_size(sum(math.prod(shape) * 8 for _, shape, _ in listed), path)
-        z = scipy.io.loadmat(path, variable_names=list(wanted))
-        data = np.asarray(z["data"], dtype=float)
-        names = _mat_names(z["channels"])
-        fs_file = float(np.squeeze(z["fs"])) if "fs" in z else None
+        file_vars = scipy.io.loadmat(path, variable_names=list(wanted))
+        data = np.asarray(file_vars["data"], dtype=float)
+        names = _mat_names(file_vars["channels"])
+        fs_file = float(np.squeeze(file_vars["fs"])) if "fs" in file_vars else None
     elif suffix == ".npz":
         _check_size(npz_bytes(path, ("data", "channels", "fs"), numeric="data"), path)
-        with np.load(path) as z:
-            data = np.asarray(z["data"], dtype=float)
-            names = [str(c) for c in z["channels"]]
-            fs_file = float(z["fs"]) if "fs" in z else None
+        with np.load(path) as file_vars:
+            data = np.asarray(file_vars["data"], dtype=float)
+            names = [str(c) for c in file_vars["channels"]]
+            fs_file = float(file_vars["fs"]) if "fs" in file_vars else None
     elif suffix == ".csv":
         _check_size(_csv_data_bytes(path), path)  # a text file cannot decompress: an estimate is enough
         with open(path, newline="", encoding="utf-8-sig") as fh:
@@ -256,11 +256,11 @@ def _load_time(path: Path, fs_meta: float | None) -> tuple[np.ndarray, list[str]
         data = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2, encoding="utf-8-sig")
         fs_file = None
         if names[0].lower() == "time":
-            t = data[:, 0]
+            time_s = data[:, 0]
             # Span over count, not 1/median(diff): printed times are rounded, so individual
             # steps are quantised and the median step can be off by one rounding unit.
-            if len(t) > 1 and t[-1] > t[0]:
-                fs_file = (len(t) - 1) / (t[-1] - t[0])
+            if len(time_s) > 1 and time_s[-1] > time_s[0]:
+                fs_file = (len(time_s) - 1) / (time_s[-1] - time_s[0])
             data, names = data[:, 1:], names[1:]
     else:
         raise ValueError(f"Unsupported time file {path.name} (use .npz, .mat or .csv)")
@@ -290,38 +290,38 @@ def load_test(test_dir: str | Path) -> TestData:
         raise FileNotFoundError(f"Test folder not found: {test_dir}")
     meta_path = _in_folder(test_dir, "test.json")
     meta = json.loads(meta_path.read_text(encoding="utf-8-sig")) if meta_path.exists() else {}
-    default = next((n for n in ("time.npz", "time.mat", "time.csv") if (test_dir / n).exists()), "time.csv")
-    time_file = _time_file_path(test_dir, meta["time_file"]) if "time_file" in meta else _in_folder(test_dir, default)
+    default_time_file = next((n for n in ("time.npz", "time.mat", "time.csv") if (test_dir / n).exists()), "time.csv")
+    time_file = _time_file_path(test_dir, meta["time_file"]) if "time_file" in meta else _in_folder(test_dir, default_time_file)
     data, names, fs = _load_time(time_file, meta.get("fs"))
 
-    geo = _read_csv(_in_folder(test_dir, "geometry.csv"))
-    node_ids = np.array([int(r["node"]) for r in geo])
-    node_xyz = np.array([[float(r["x"]), float(r["y"]), float(r["z"])] for r in geo])
-    node_is_base = np.array([r.get("base", "0").lower() in ("1", "true", "yes") for r in geo])
-    bad = node_ids[~np.isfinite(node_xyz).all(axis=1)] if node_xyz.size else node_ids[:0]
-    if bad.size:  # float() accepts "nan" and "inf"; such a node has no position to draw or fit
-        raise ValueError(f"geometry.csv has non-finite coordinates for node(s) {bad.tolist()}")
+    geometry_rows = _read_csv(_in_folder(test_dir, "geometry.csv"))
+    node_ids = np.array([int(row["node"]) for row in geometry_rows])
+    node_xyz = np.array([[float(row["x"]), float(row["y"]), float(row["z"])] for row in geometry_rows])
+    node_is_base = np.array([row.get("base", "0").lower() in ("1", "true", "yes") for row in geometry_rows])
+    nonfinite_nodes = node_ids[~np.isfinite(node_xyz).all(axis=1)] if node_xyz.size else node_ids[:0]
+    if nonfinite_nodes.size:  # float() accepts "nan" and "inf"; such a node has no position to draw or fit
+        raise ValueError(f"geometry.csv has non-finite coordinates for node(s) {nonfinite_nodes.tolist()}")
 
-    chan_rows: dict[str, dict[str, str]] = {}
-    for r in _read_csv(_in_folder(test_dir, "channels.csv")):
-        if r["channel"] in chan_rows:
-            raise ValueError(f"Duplicate channel in channels.csv: {r['channel']!r}")
-        chan_rows[r["channel"]] = r
-    missing = [n for n in names if n not in chan_rows]
+    channel_rows: dict[str, dict[str, str]] = {}
+    for row in _read_csv(_in_folder(test_dir, "channels.csv")):
+        if row["channel"] in channel_rows:
+            raise ValueError(f"Duplicate channel in channels.csv: {row['channel']!r}")
+        channel_rows[row["channel"]] = row
+    missing = [n for n in names if n not in channel_rows]
     if missing:
         raise ValueError(f"Channels in time data but not in channels.csv: {missing}")
-    unknown_nodes = {int(r["node"]) for r in chan_rows.values()} - set(node_ids.tolist())
+    unknown_nodes = {int(row["node"]) for row in channel_rows.values()} - set(node_ids.tolist())
     if unknown_nodes:
         raise ValueError(f"channels.csv references nodes missing from geometry.csv: {sorted(unknown_nodes)}")
 
-    channel_nodes = np.array([int(chan_rows[n]["node"]) for n in names])
-    channel_dirs = np.array([parse_direction(chan_rows[n]["direction"]) for n in names])
-    roles = [chan_rows[n].get("role", "response").lower() for n in names]
-    absent = [c for c, r in chan_rows.items() if r.get("role", "").lower() == "control" and c not in names]
+    channel_nodes = np.array([int(channel_rows[n]["node"]) for n in names])
+    channel_dirs = np.array([parse_direction(channel_rows[n]["direction"]) for n in names])
+    roles = [channel_rows[n].get("role", "response").lower() for n in names]
+    absent = [c for c, row in channel_rows.items() if row.get("role", "").lower() == "control" and c not in names]
     if absent:  # dropping one silently would change the combined control spectrum
         raise ValueError(f"role=control channel(s) in channels.csv but not in the time data: {absent}")
-    controls = [i for i, r in enumerate(roles) if r == "control"]
-    references = [i for i, r in enumerate(roles) if r == "reference"]
+    controls = [i for i, role in enumerate(roles) if role == "control"]
+    references = [i for i, role in enumerate(roles) if role == "reference"]
     if controls and references:
         raise ValueError(
             "channels.csv has both role=control and role=reference: use control for a shaker test "
@@ -336,7 +336,7 @@ def load_test(test_dir: str | Path) -> TestData:
         raise ValueError("Need at least one channel besides the control(s) or reference: there is nothing to compare with it")
 
     scheme = meta.get("control_scheme")  # JSON null means "not set"
-    ctrl_ref = meta.get("control_reference")
+    control_reference = meta.get("control_reference")
     if not controls:
         for key in ("control_scheme", "control_reference"):
             if meta.get(key) is not None:
@@ -351,17 +351,17 @@ def load_test(test_dir: str | Path) -> TestData:
             f"{' or '.join(map(repr, CONTROL_SCHEMES))}, as the vibration controller combined them"
         )
     control = controls[0] if controls else None
-    if ctrl_ref is not None:
-        if not isinstance(ctrl_ref, str) or ctrl_ref not in names or names.index(ctrl_ref) not in controls:
-            raise ValueError(f"control_reference must name a role=control channel, got {ctrl_ref!r}")
-        control = names.index(ctrl_ref)
+    if control_reference is not None:
+        if not isinstance(control_reference, str) or control_reference not in names or names.index(control_reference) not in controls:
+            raise ValueError(f"control_reference must name a role=control channel, got {control_reference!r}")
+        control = names.index(control_reference)
     reference = control if control is not None else references[0]
 
     lines: list[tuple[int, int]] = []
     if (test_dir / "lines.csv").exists():
-        lines = [(int(r["node_a"]), int(r["node_b"])) for r in _read_csv(_in_folder(test_dir, "lines.csv"))]
+        lines = [(int(row["node_a"]), int(row["node_b"])) for row in _read_csv(_in_folder(test_dir, "lines.csv"))]
 
-    excitation: np.ndarray | None
+    excitation_axis: np.ndarray | None
     if control is None:
         # Field data: there is no table, so no input axis. Ignoring a value copied from a shaker
         # template would hide a channels.csv that was meant to mark a control.
@@ -370,21 +370,21 @@ def load_test(test_dir: str | Path) -> TestData:
                 "excitation_axis applies only to a shaker test with a role=control channel; "
                 "remove it (or set it to null) for field data with role=reference"
             )
-        excitation = None
+        excitation_axis = None
     elif meta.get("excitation_axis") is not None:  # JSON null means "not set"
         raw = meta["excitation_axis"]
         axis_name = raw.strip().upper() if isinstance(raw, str) else ""
         if not re.fullmatch(r"[+-]?[XYZ]", axis_name):
             # Silently falling back to the control's direction would hide a skewed control (#12).
             raise ValueError(f"excitation_axis must be X, Y or Z (optionally signed), got {meta['excitation_axis']!r}")
-        excitation = parse_direction(axis_name)
+        excitation_axis = parse_direction(axis_name)
     else:
-        excitation = channel_dirs[control]  # the phase-reference control's direction
+        excitation_axis = channel_dirs[control]  # the phase-reference control's direction
 
     return TestData(
         fs=fs,
         units=meta.get("units", "g"),
-        excitation_axis=excitation,
+        excitation_axis=excitation_axis,
         data=data,
         channel_names=names,
         channel_nodes=channel_nodes,

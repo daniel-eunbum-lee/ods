@@ -60,16 +60,16 @@ class Modes:
     participation: np.ndarray  # (m,) phi^T M r for the excitation axis
 
 
-def _bar(K: np.ndarray, i: int, j: int, xi: np.ndarray, xj: np.ndarray, k: float) -> None:
+def _add_bar_spring(K: np.ndarray, i: int, j: int, xi: np.ndarray, xj: np.ndarray, stiffness_n_per_m: float) -> None:
     """Add an axial spring between nodes i and j (rotation-invariant)."""
     u = (xj - xi) / np.linalg.norm(xj - xi)
-    ke = k * np.outer(u, u)
+    ke = stiffness_n_per_m * np.outer(u, u)
     _assemble_pair(K, i, j, ke)
 
 
-def _bushing(K: np.ndarray, i: int, j: int, kxyz: tuple[float, float, float]) -> None:
+def _add_bushing(K: np.ndarray, i: int, j: int, stiffness_xyz_n_per_m: tuple[float, float, float]) -> None:
     """Add three axis-aligned springs between nodes i and j."""
-    _assemble_pair(K, i, j, np.diag(kxyz))
+    _assemble_pair(K, i, j, np.diag(stiffness_xyz_n_per_m))
 
 
 def _assemble_pair(K: np.ndarray, i: int, j: int, ke: np.ndarray) -> None:
@@ -82,35 +82,35 @@ def _assemble_pair(K: np.ndarray, i: int, j: int, ke: np.ndarray) -> None:
 
 def build_box_model() -> Model:
     """Build the default 9-node box-on-isolators model."""
-    lx, ly, lz = 0.30, 0.20, 0.15
-    corners = [(0, 0, 0), (lx, 0, 0), (lx, ly, 0), (0, ly, 0)]
-    coords = np.array(corners + [(x, y, lz) for x, y, _ in corners] + [(lx / 2, ly / 2, lz)], dtype=float)
+    box_x_m, box_y_m, box_z_m = 0.30, 0.20, 0.15
+    corners = [(0, 0, 0), (box_x_m, 0, 0), (box_x_m, box_y_m, 0), (0, box_y_m, 0)]
+    coords = np.array(corners + [(x, y, box_z_m) for x, y, _ in corners] + [(box_x_m / 2, box_y_m / 2, box_z_m)], dtype=float)
     node_ids = list(range(1, 10))
     n = len(node_ids)
 
-    masses = np.full(n, 0.35)
-    masses[6] += 0.80  # node 7: heavy component on one top corner -> CG offset
-    masses[8] = 0.20  # node 9: panel centre
-    M = np.diag(np.repeat(masses, 3))
+    masses_kg = np.full(n, 0.35)
+    masses_kg[6] += 0.80  # node 7: heavy component on one top corner -> CG offset
+    masses_kg[8] = 0.20  # node 9: panel centre
+    M = np.diag(np.repeat(masses_kg, 3))
 
     K = np.zeros((3 * n, 3 * n))
-    k_bar = 1.0e7
+    k_bar_n_per_m = 1.0e7
     edges = [(1, 2), (2, 3), (3, 4), (4, 1), (5, 6), (6, 7), (7, 8), (8, 5), (1, 5), (2, 6), (3, 7), (4, 8)]
     diagonals = [(1, 3), (5, 7), (1, 6), (2, 7), (3, 8), (4, 5)]  # one per face
     for a, b in edges + diagonals:
-        _bar(K, a - 1, b - 1, coords[a - 1], coords[b - 1], k_bar)
+        _add_bar_spring(K, a - 1, b - 1, coords[a - 1], coords[b - 1], k_bar_n_per_m)
 
     # Isolators: grounded to the table, so they act on motion relative to the base.
-    k_iso = (5.0e4, 5.0e4, 1.2e5)
+    k_iso_n_per_m = (5.0e4, 5.0e4, 1.2e5)
     for i in range(4):
-        K[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] += np.diag(k_iso)
+        K[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] += np.diag(k_iso_n_per_m)
 
     # Panel centre: stiff in-plane, soft out-of-plane.
     for c in (5, 6, 7, 8):
-        _bushing(K, 8, c - 1, (2.0e6, 2.0e6, 1.5e5))
+        _add_bushing(K, 8, c - 1, (2.0e6, 2.0e6, 1.5e5))
 
-    iso_h = 0.03
-    base_nodes = {101 + i: coords[i] - np.array([0, 0, iso_h]) for i in range(4)}
+    isolator_height_m = 0.03
+    base_nodes = {101 + i: coords[i] - np.array([0, 0, isolator_height_m]) for i in range(4)}
     lines = edges + [(5, 9), (6, 9), (7, 9), (8, 9)] + [(101 + i, 1 + i) for i in range(4)]
     lines += [(101, 102), (102, 103), (103, 104), (104, 101)]
     return Model(node_ids, coords, M, K, lines, base_nodes)
@@ -182,27 +182,27 @@ def simulate(
     f = np.fft.rfftfreq(n_samples, 1 / fs)
 
     # Complex Gaussian bins with E|X_k|^2 = S_k * fs * N / 2 give a one-sided ASD S_k.
-    scale = np.sqrt(navmat_asd(f) * fs * n_samples / 4.0)
-    Xb = scale * (rng.standard_normal(f.size) + 1j * rng.standard_normal(f.size))
+    bin_amplitude = np.sqrt(navmat_asd(f) * fs * n_samples / 4.0)
+    Xb = bin_amplitude * (rng.standard_normal(f.size) + 1j * rng.standard_normal(f.size))
     Xb[0] = 0.0
     Xb[-1] = Xb[-1].real
-    base = np.fft.irfft(Xb, n=n_samples)
+    base_accel_g = np.fft.irfft(Xb, n=n_samples)
 
     modes = solve_modes(model, axis)
     r = influence_vector(len(model.node_ids), axis)
     T = dof_transmissibility(modes, r, f)
-    dof_acc = np.fft.irfft(T * Xb[None, :], n=n_samples, axis=1)  # (3n, N) in g
+    dof_accel_g = np.fft.irfft(T * Xb[None, :], n=n_samples, axis=1)  # (3n, N) in g
 
     # Triaxial accelerometer at every structural node, aligned with global axes.
     channels: list[dict] = [{"channel": "CTRL", "node": 100, "direction": f"+{axis_name}", "role": "control"}]
     responses = []
-    for i, nid in enumerate(model.node_ids):
-        for j, ax in enumerate("XYZ"):
-            channels.append({"channel": f"N{nid}{ax}", "node": nid, "direction": f"+{ax}", "role": "response"})
-            responses.append(dof_acc[3 * i + j])
-    noise_std = np.sqrt(noise_asd * fs / 2.0)
-    data = np.vstack([base] + responses)
-    data += noise_std * rng.standard_normal(data.shape)
+    for i, node_id in enumerate(model.node_ids):
+        for j, axis_letter in enumerate("XYZ"):
+            channels.append({"channel": f"N{node_id}{axis_letter}", "node": node_id, "direction": f"+{axis_letter}", "role": "response"})
+            responses.append(dof_accel_g[3 * i + j])
+    noise_rms_g = np.sqrt(noise_asd * fs / 2.0)
+    data = np.vstack([base_accel_g] + responses)
+    data += noise_rms_g * rng.standard_normal(data.shape)
 
     return {
         "fs": fs,
@@ -210,15 +210,15 @@ def simulate(
         "data": data.T.astype(np.float32),  # (N, nch)
         "channels": channels,
         "modes": modes,
-        "grms_input": float(np.std(base)),
+        "grms_input": float(np.std(base_accel_g)),
     }
 
 
 def half_sine(t: np.ndarray, start: float, width: float, peak: float) -> np.ndarray:
     """Half-sine pulse of ``peak`` amplitude lasting ``width`` s from ``start`` s (zero elsewhere)."""
     t = np.asarray(t, dtype=float)
-    on = (t >= start) & (t <= start + width)
-    return np.where(on, peak * np.sin(np.pi * (t - start) / width), 0.0)
+    in_pulse = (t >= start) & (t <= start + width)
+    return np.where(in_pulse, peak * np.sin(np.pi * (t - start) / width), 0.0)
 
 
 def simulate_shock(
@@ -243,33 +243,33 @@ def simulate_shock(
     """
     rng = np.random.default_rng(seed)
     axis = AXES[axis_name]
-    n = int(round(fs * duration))
+    n_samples = int(round(fs * duration))
     if not (start >= 0 and pulse_ms > 0 and start + pulse_ms / 1e3 < duration):
         raise ValueError("The pulse must start at or after 0 s and end before the record does")
-    nfft = 4 * n
+    nfft = 4 * n_samples
     t_full = np.arange(nfft) / fs
-    base_full = half_sine(t_full, start, pulse_ms / 1e3, peak)
-    B = np.fft.rfft(base_full)
+    base_accel_full_g = half_sine(t_full, start, pulse_ms / 1e3, peak)
+    B = np.fft.rfft(base_accel_full_g)
     f = np.fft.rfftfreq(nfft, 1 / fs)
     w = 2 * np.pi * f
 
     modes = solve_modes(model, axis)
     r = influence_vector(len(model.node_ids), axis)
     T = dof_transmissibility(modes, r, f)
-    dof_acc = np.fft.irfft(T * B[None, :], n=nfft, axis=1)[:, :n]  # (3n, N) absolute, g
+    dof_accel_g = np.fft.irfft(T * B[None, :], n=nfft, axis=1)[:, :n_samples]  # (3n, N) absolute, g
     wn = 2 * np.pi * modes.fn
     Z = np.zeros((r.size, f.size), dtype=complex)
     for k in range(wn.size):
         Z -= np.outer(modes.phi[:, k] * modes.participation[k], 1.0 / (wn[k] ** 2 - w**2 + 2j * modes.zeta[k] * wn[k] * w))
-    u_rel = np.fft.irfft(Z * (B * G0 * 1e3)[None, :], n=nfft, axis=1)[:, :n]  # (3n, N) mm
+    u_rel = np.fft.irfft(Z * (B * G0 * 1e3)[None, :], n=nfft, axis=1)[:, :n_samples]  # (3n, N) mm
 
     channels: list[dict] = [{"channel": "CTRL", "node": 100, "direction": f"+{axis_name}", "role": "control"}]
     responses = []
-    for i, nid in enumerate(model.node_ids):
-        for j, ax in enumerate("XYZ"):
-            channels.append({"channel": f"N{nid}{ax}", "node": nid, "direction": f"+{ax}", "role": "response"})
-            responses.append(dof_acc[3 * i + j])
-    data = np.vstack([base_full[:n]] + responses)
+    for i, node_id in enumerate(model.node_ids):
+        for j, axis_letter in enumerate("XYZ"):
+            channels.append({"channel": f"N{node_id}{axis_letter}", "node": node_id, "direction": f"+{axis_letter}", "role": "response"})
+            responses.append(dof_accel_g[3 * i + j])
+    data = np.vstack([base_accel_full_g[:n_samples]] + responses)
     data += np.sqrt(noise_asd * fs / 2.0) * rng.standard_normal(data.shape)
 
     return {
@@ -278,8 +278,8 @@ def simulate_shock(
         "data": data.T.astype(np.float32),  # (N, nch)
         "channels": channels,
         "modes": modes,
-        "grms_input": float(np.std(base_full[:n])),
-        "shock": {"t": t_full[:n], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak": peak, "start": start},
+        "grms_input": float(np.std(base_accel_full_g[:n_samples])),
+        "shock": {"t": t_full[:n_samples], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak": peak, "start": start},
     }
 
 
@@ -293,10 +293,10 @@ def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None
     names = [c["channel"] for c in sim["channels"]]
     if fmt == "csv":
         time_file = "time.csv"
-        t = np.arange(sim["data"].shape[0]) / sim["fs"]
+        time_s = np.arange(sim["data"].shape[0]) / sim["fs"]
         np.savetxt(
             out_dir / time_file,
-            np.column_stack([t, sim["data"]]),
+            np.column_stack([time_s, sim["data"]]),
             delimiter=",",
             header=",".join(["time"] + names),
             comments="",
@@ -309,10 +309,10 @@ def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None
         import scipy.io
 
         time_file = "time.mat"
-        chans = np.empty((len(names), 1), dtype=object)  # saved as a MATLAB cell array
-        chans[:, 0] = names
+        channel_cells = np.empty((len(names), 1), dtype=object)  # saved as a MATLAB cell array
+        channel_cells[:, 0] = names
         scipy.io.savemat(
-            out_dir / time_file, {"data": sim["data"].astype(float), "channels": chans, "fs": sim["fs"]},
+            out_dir / time_file, {"data": sim["data"].astype(float), "channels": channel_cells, "fs": sim["fs"]},
             do_compression=True,
         )
     else:
@@ -324,10 +324,10 @@ def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None
     table_centre = np.mean(list(model.base_nodes.values()), axis=0)
     with open(out_dir / "geometry.csv", "w") as fh:
         fh.write("node,x,y,z,base\n")
-        for nid, xyz in zip(model.node_ids, model.coords):
-            fh.write(f"{nid},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},0\n")
-        for nid, xyz in model.base_nodes.items():
-            fh.write(f"{nid},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},1\n")
+        for node_id, xyz in zip(model.node_ids, model.coords):
+            fh.write(f"{node_id},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},0\n")
+        for node_id, xyz in model.base_nodes.items():
+            fh.write(f"{node_id},{xyz[0]:.4f},{xyz[1]:.4f},{xyz[2]:.4f},1\n")
         fh.write(f"100,{table_centre[0]:.4f},{table_centre[1]:.4f},{table_centre[2]:.4f},1\n")
 
     with open(out_dir / "channels.csv", "w") as fh:
@@ -340,13 +340,13 @@ def write_test(out_dir: Path, model: Model, sim: dict, fmt: str = "npz") -> None
         for a, b in model.lines:
             fh.write(f"{a},{b}\n")
 
-    m = sim["modes"]
+    modes = sim["modes"]
     np.savez(
         out_dir / "truth.npz",
-        fn=m.fn,
-        zeta=m.zeta,
-        phi=m.phi,
-        participation=m.participation,
+        fn=modes.fn,
+        zeta=modes.zeta,
+        phi=modes.phi,
+        participation=modes.participation,
         node_ids=np.array(model.node_ids),
         **({"t": sim["shock"]["t"], "u_rel": sim["shock"]["u_rel"]} if "shock" in sim else {}),
     )

@@ -29,8 +29,8 @@ def relative_transmissibility(T: np.ndarray, dirs: np.ndarray, excitation: np.nd
     ``scale`` (nf,) is the table motion per unit of T's input when that is not 1: with
     several controls T is per unit of the combined control level, and the table moves s(f).
     """
-    rigid = (dirs @ excitation)[None, :]
-    return T - (rigid if scale is None else scale[:, None] * rigid)
+    table_projection = (dirs @ excitation)[None, :]
+    return T - (table_projection if scale is None else scale[:, None] * table_projection)
 
 
 def accel_to_displacement(A: np.ndarray, f: np.ndarray, units: str = "g") -> np.ndarray:
@@ -42,8 +42,8 @@ def accel_to_displacement(A: np.ndarray, f: np.ndarray, units: str = "g") -> np.
     to_si = G0 if units.lower() == "g" else 1.0
     w2 = (2 * np.pi * np.asarray(f, dtype=float)) ** 2
     with np.errstate(divide="ignore", invalid="ignore"):
-        scale = np.where(w2 > 0, -to_si * 1e3 / w2, 0.0)
-    return A * (scale[:, None] if A.ndim == 2 else scale)
+        accel_to_mm = np.where(w2 > 0, -to_si * 1e3 / w2, 0.0)
+    return A * (accel_to_mm[:, None] if A.ndim == 2 else accel_to_mm)
 
 
 def mpc(shape: np.ndarray) -> float:
@@ -97,22 +97,22 @@ def find_peaks(
     """
     power = np.abs(T) ** 2 if power is None else np.asarray(power, dtype=float)
     indicator = np.sqrt(power.sum(axis=1))
-    ind_db = 20 * np.log10(np.maximum(indicator, 1e-12))
+    indicator_db = 20 * np.log10(np.maximum(indicator, 1e-12))
     in_band = (f >= band[0]) & (f <= band[1])
-    df = f[1] - f[0]
+    bin_spacing_hz = f[1] - f[0]
     # Search the whole curve and keep in-band peaks afterwards. Masking out-of-band bins to
     # -inf instead would turn a band edge on a falling/rising slope into a fake local maximum
     # with infinite prominence. floor(x + 0.5) (round half up) matches MATLAB's round().
-    idx, _ = scipy.signal.find_peaks(
-        ind_db,
+    peak_bins, _ = scipy.signal.find_peaks(
+        indicator_db,
         prominence=prominence_db,
-        distance=max(1, int(np.floor(min_spacing_hz / df + 0.5))),
+        distance=max(1, int(np.floor(min_spacing_hz / bin_spacing_hz + 0.5))),
     )
-    w_coh = (power * coh).sum(axis=1) / np.maximum(power.sum(axis=1), 1e-30)
+    weighted_coh = (power * coh).sum(axis=1) / np.maximum(power.sum(axis=1), 1e-30)
     peaks = []
-    for k in idx:
-        if in_band[k] and w_coh[k] >= min_coh:
-            peaks.append(Peak(int(k), float(f[k]), float(ind_db[k]), float(w_coh[k]), mpc(T[k])))
+    for bin_index in peak_bins:
+        if in_band[bin_index] and weighted_coh[bin_index] >= min_coh:
+            peaks.append(Peak(int(bin_index), float(f[bin_index]), float(indicator_db[bin_index]), float(weighted_coh[bin_index]), mpc(T[bin_index])))
     return peaks
 
 
@@ -139,12 +139,12 @@ def node_projectors(
     pseudo-inverse gives the least-squares u for k >= 3 non-coplanar directions and the
     minimum-norm u otherwise, i.e. unmeasured directions come out as zero motion.
     """
-    out: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for nid in node_ids:
-        idx = np.array([c for c in channels if channel_nodes[c] == nid], dtype=int)
-        if idx.size:
-            out[int(nid)] = (idx, np.linalg.pinv(channel_dirs[idx], rcond=1e-6))
-    return out
+    projectors: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for node_id in node_ids:
+        channel_idx = np.array([c for c in channels if channel_nodes[c] == node_id], dtype=int)
+        if channel_idx.size:
+            projectors[int(node_id)] = (channel_idx, np.linalg.pinv(channel_dirs[channel_idx], rcond=1e-6))
+    return projectors
 
 
 def node_shape(shape: np.ndarray, projectors: dict[int, tuple[np.ndarray, np.ndarray]]) -> dict[int, np.ndarray]:
