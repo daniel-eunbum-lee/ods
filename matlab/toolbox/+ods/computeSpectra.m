@@ -1,9 +1,10 @@
-function sp = computeSpectra(data, control, fs, nfft, overlap)
-%COMPUTESPECTRA Welch ASDs, H1 transmissibility and coherence vs. the control channel.
-%   sp = ods.computeSpectra(data, control, fs, nfft, overlap)
-%     data    : N x nch acceleration time histories (one synchronized run)
-%     control : column index of the control (table) accelerometer
-%     overlap : fraction, default 0.5
+function spectra = computeSpectra(data, reference, fs, nfft, overlap)
+%COMPUTESPECTRA Welch ASDs, H1 transmissibility and coherence vs. a reference channel.
+%   spectra = ods.computeSpectra(data, reference, fs, nfft, overlap)
+%     data      : N x nch acceleration time histories (one synchronized run)
+%     reference : 1-based column of the input channel b: the phase-reference control (table)
+%                 accelerometer for a shaker test, the reference sensor for field data
+%     overlap   : fraction, default 0.5
 %
 %   Returned fields: f (nf x 1, Hz), T (nf x nch complex, H1 = G_bx / G_bb),
 %   coh (nf x nch), Gbb (nf x 1, units^2/Hz), Gxx (nf x nch), nfft, nAvg.
@@ -18,24 +19,24 @@ function sp = computeSpectra(data, control, fs, nfft, overlap)
     if overlap < 0 || overlap >= 1
         error('ods:computeSpectra', 'overlap must be in [0, 1)');
     end
-    [n, nch] = size(data);
-    if n < nfft
-        error('ods:computeSpectra', 'Record (%d samples) shorter than nfft (%d); lower the resolution', n, nfft);
+    [nSamples, nch] = size(data);
+    if nSamples < nfft
+        error('ods:computeSpectra', 'Record (%d samples) shorter than nfft (%d); lower the resolution', nSamples, nfft);
     end
     noverlap = floor(nfft * overlap);
-    step = nfft - noverlap;
-    nAvg = floor((n - noverlap) / step);
+    hopSamples = nfft - noverlap;
+    nAvg = floor((nSamples - noverlap) / hopSamples);
 
     w = 0.5 - 0.5 * cos(2 * pi * (0:nfft - 1)' / nfft);   % periodic Hann (scipy 'hann')
     nf = floor(nfft / 2) + 1;
     Sbx = zeros(nf, nch);
     Sxx = zeros(nf, nch);
-    for s = 1:nAvg
-        seg = data((s - 1) * step + (1:nfft), :);
+    for segment = 1:nAvg
+        seg = data((segment - 1) * hopSamples + (1:nfft), :);
         seg = seg - mean(seg, 1);                          % detrend='constant'
         X = fft(seg .* w);
         X = X(1:nf, :);
-        Sbx = Sbx + conj(X(:, control)) .* X;              % E[conj(B) X] = G_bx
+        Sbx = Sbx + conj(X(:, reference)) .* X;              % E[conj(B) X] = G_bx
         Sxx = Sxx + abs(X) .^ 2;
     end
     scale = 1 / (fs * sum(w .^ 2));
@@ -43,13 +44,13 @@ function sp = computeSpectra(data, control, fs, nfft, overlap)
     Gxx = Sxx / nAvg * scale;
     % One-sided: double everything except DC and (for even nfft) Nyquist.
     if mod(nfft, 2) == 0
-        idx = 2:nf - 1;
+        oneSidedBins = 2:nf - 1;
     else
-        idx = 2:nf;
+        oneSidedBins = 2:nf;
     end
-    Gbx(idx, :) = 2 * Gbx(idx, :);
-    Gxx(idx, :) = 2 * Gxx(idx, :);
-    Gbb = Gxx(:, control);
+    Gbx(oneSidedBins, :) = 2 * Gbx(oneSidedBins, :);
+    Gxx(oneSidedBins, :) = 2 * Gxx(oneSidedBins, :);
+    Gbb = Gxx(:, reference);
 
     T = Gbx ./ Gbb;
     coh = abs(Gbx) .^ 2 ./ (Gbb .* Gxx);
@@ -57,11 +58,11 @@ function sp = computeSpectra(data, control, fs, nfft, overlap)
     coh(~isfinite(coh)) = 0;
     coh = min(max(coh, 0), 1);
 
-    sp.f = (0:nf - 1)' * fs / nfft;
-    sp.T = T;
-    sp.coh = coh;
-    sp.Gbb = Gbb;
-    sp.Gxx = Gxx;
-    sp.nfft = nfft;
-    sp.nAvg = nAvg;
+    spectra.f = (0:nf - 1)' * fs / nfft;
+    spectra.T = T;
+    spectra.coh = coh;
+    spectra.Gbb = Gbb;
+    spectra.Gxx = Gxx;
+    spectra.nfft = nfft;
+    spectra.nAvg = nAvg;
 end

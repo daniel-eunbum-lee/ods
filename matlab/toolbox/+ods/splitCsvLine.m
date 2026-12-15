@@ -1,4 +1,4 @@
-function parts = splitCsvLine(line)
+function parts = splitCsvLine(csvLine)
 %SPLITCSVLINE Split one CSV line into trimmed fields, honouring double quotes.
 %   parts = ods.splitCsvLine('a, "b,c" ,"say ""hi"""') returns {'a', 'b,c', 'say "hi"'}.
 %   Commas inside quotes do not split, and "" inside quotes is a literal quote, as in
@@ -8,12 +8,12 @@ function parts = splitCsvLine(line)
     field = '';
     inQuotes = false;
     k = 1;
-    n = numel(line);
+    n = numel(csvLine);
     while k <= n
-        c = line(k);
+        c = csvLine(k);
         if inQuotes
             if c == '"'
-                if k < n && line(k + 1) == '"'
+                if k < n && csvLine(k + 1) == '"'
                     field(end + 1) = '"'; %#ok<AGROW>
                     k = k + 1;
                 else

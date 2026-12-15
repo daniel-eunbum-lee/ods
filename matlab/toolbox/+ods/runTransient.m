@@ -53,43 +53,43 @@ function res = runTransient(test, opts)
     if ~isfield(test, 'controls'), test.controls = test.control; end
     test.controls = reshape(test.controls, 1, []);
 
-    nRec = size(test.data, 1);
-    dur = nRec / fs;
+    nRecordSamples = size(test.data, 1);
+    recordS = nRecordSamples / fs;
     t0 = getOpt(opts, 't0', 0);
-    t1 = getOpt(opts, 't1', dur);
-    if ~(isfinite(t0) && isfinite(t1) && t0 >= 0 && t0 < t1 && t1 <= dur + 0.5 / fs)
-        error('ods:runTransient', 'Window must satisfy 0 <= t0 < t1 <= %g s (record length), got t0=%g, t1=%g', dur, t0, t1);
+    t1 = getOpt(opts, 't1', recordS);
+    if ~(isfinite(t0) && isfinite(t1) && t0 >= 0 && t0 < t1 && t1 <= recordS + 0.5 / fs)
+        error('ods:runTransient', 'Window must satisfy 0 <= t0 < t1 <= %g s (record length), got t0=%g, t1=%g', recordS, t0, t1);
     end
-    i0 = floor(t0 * fs + 0.5);            % 0-based first sample, as in Python
-    i1 = min(nRec, floor(t1 * fs + 0.5)); % exclusive end
-    n = i1 - i0;
-    if n < 64
-        error('ods:runTransient', 'Window holds %d samples; at least 64 are needed', n);
+    startSample = floor(t0 * fs + 0.5);            % 0-based first sample, as in Python
+    endSample = min(nRecordSamples, floor(t1 * fs + 0.5)); % exclusive end
+    nSamples = endSample - startSample;
+    if nSamples < 64
+        error('ods:runTransient', 'Window holds %d samples; at least 64 are needed', nSamples);
     end
     nch = size(test.data, 2);
-    need = 13 * n * nch * 8;  % peak use: the six results, the raw copies for the viewer, and the unchunked copies made on the way
+    needBytes = 13 * nSamples * nch * 8;  % peak use: the six results, the raw copies for the viewer, and the unchunked copies made on the way
     maxBytes = 8 * 2^30;      % the same limit as Python (ods.io.MAX_TIME_DATA_BYTES)
-    if need > maxBytes
+    if needBytes > maxBytes
         error('ods:runTransient', ['Window would need %.3g GiB of memory, above the %.3g GiB limit; ' ...
-            'choose a shorter window (t0/t1)'], need / 2^30, maxBytes / 2^30);
+            'choose a shorter window (t0/t1)'], needBytes / 2^30, maxBytes / 2^30);
     end
-    if hp * n / fs < 2
+    if hp * nSamples / fs < 2
         % Fewer than two high-pass periods in the window: the corner falls at or below the first
         % FFT bins, so the high-pass mostly removes the mean (as Python's run_transient warns).
         warning('ods:runTransient:shortWindow', ['The window (%g s) is shorter than 2/hp = %g s, so the %g Hz ' ...
             'high-pass cannot act as designed and the displacement depends on the window length; ' ...
-            'use a longer window or a higher hp'], n / fs, 2 / hp, hp);
+            'use a longer window or a higher hp'], nSamples / fs, 2 / hp, hp);
     end
-    baseline = getOpt(opts, 'baseline', 0.05 * n / fs);
-    if ~(isfinite(baseline) && baseline >= 0 && baseline <= n / fs)
-        error('ods:runTransient', 'baseline must be between 0 and the window length %g s, got %g', n / fs, baseline);
+    baseline = getOpt(opts, 'baseline', 0.05 * nSamples / fs);
+    if ~(isfinite(baseline) && baseline >= 0 && baseline <= nSamples / fs)
+        error('ods:runTransient', 'baseline must be between 0 and the window length %g s, got %g', nSamples / fs, baseline);
     end
-    nBase = floor(baseline * fs + 0.5);
-    if baseline > 0, nBase = max(1, nBase); end
+    nBaselineSamples = floor(baseline * fs + 0.5);
+    if baseline > 0, nBaselineSamples = max(1, nBaselineSamples); end
 
     hasControl = ~isempty(test.control);
-    if hasControl, refs = test.controls; else, refs = test.reference; end
-    for c = refs   % same checks as ods.runPipeline
+    if hasControl, referenceColumns = test.controls; else, referenceColumns = test.reference; end
+    for c = referenceColumns   % same checks as ods.runPipeline
         if ~(std(test.data(:, c)) > 0)
             if hasControl, role = 'Control'; else, role = 'Reference'; end
             error('ods:runTransient', '%s channel ''%s'' is constant (or not finite): no reference signal', ...
@@ -109,23 +109,23 @@ function res = runTransient(test, opts)
         end
     end
 
-    [acc, dsp] = ods.integrateAccel(test.data(i0 + 1:i1, :), fs, hp, lp, test.units, nBase);
+    [acc, dispMm] = ods.integrateAccel(test.data(startSample + 1:endSample, :), fs, hp, lp, test.units, nBaselineSamples);
     resp = test.responses;
-    minSep = floor(minSpacing * fs + 0.5);
+    minSpacingSamples = floor(minSpacing * fs + 0.5);
 
     res.test = test;
-    res.t = (i0 + (0:n - 1)') / fs;
-    res.window = [i0 i1] / fs;
+    res.t = (startSample + (0:nSamples - 1)') / fs;
+    res.window = [startSample endSample] / fs;
     res.hp = hp;
     res.lp = lp;
-    res.baseline = nBase / fs;
+    res.baseline = nBaselineSamples / fs;
     res.acc = acc;
-    res.disp = dsp;
+    res.disp = dispMm;
     res.minSpacing = minSpacing;
     if ~hasControl
         res.accRel = []; res.dispRel = []; res.accEl = []; res.dispEl = [];
         res.tableAcc = []; res.tableDisp = []; res.rigidR = [];
-        res = svdClean(res, acc, eye(numel(resp)), resp, dsp, res.t, nEvents, minSep, doSvd, svdRank, ...
+        res = applySvdCleaning(res, acc, eye(numel(resp)), resp, dispMm, res.t, nEvents, minSpacingSamples, doSvd, svdRank, ...
             {'acc', 'disp'});
         res.eventView = 'absolute';
         return
@@ -133,61 +133,62 @@ function res = runTransient(test, opts)
     % Table acceleration along e: each control reads g_c = d_c . e of it, so divide by g_c and
     % average. (The controller's "max" scheme combines spectra; in time an average is the estimate.)
     res.tableAcc = mean(acc(:, test.controls) ./ gains(:)', 2);
-    res.tableDisp = mean(dsp(:, test.controls) ./ gains(:)', 2);
-    rigid = (test.channelDirs * test.excitation(:))';   % 1 x nch, d . e
-    res.accRel = acc - res.tableAcc * rigid;
-    res.dispRel = dsp - res.tableDisp * rigid;
+    res.tableDisp = mean(dispMm(:, test.controls) ./ gains(:)', 2);
+    tableProjection = (test.channelDirs * test.excitation(:))';   % 1 x nch, d . e
+    res.accRel = acc - res.tableAcc * tableProjection;
+    res.dispRel = dispMm - res.tableDisp * tableProjection;
     [~, loc] = ismember(test.channelNodes(resp), test.nodeIds);
     R = ods.rigidBodyProjector(test.nodeXyz(loc, :), test.channelDirs(resp, :));
     res.accEl = zeros(size(acc));
-    res.dispEl = zeros(size(dsp));
+    res.dispEl = zeros(size(dispMm));
     res.accEl(:, resp) = res.accRel(:, resp) * R.';
     res.dispEl(:, resp) = res.dispRel(:, resp) * R.';
     res.rigidR = R;
     % The subspace comes from the elastic acceleration (broadband sensor noise spreads over every
     % direction there); R - P removes the same part from the absolute, relative and elastic views.
-    res = svdClean(res, res.accEl, R, resp, res.dispEl, res.t, nEvents, minSep, doSvd, svdRank, ...
+    res = applySvdCleaning(res, res.accEl, R, resp, res.dispEl, res.t, nEvents, minSpacingSamples, doSvd, svdRank, ...
         {'acc', 'disp', 'accRel', 'dispRel', 'accEl', 'dispEl'});
     res.eventView = 'elastic';
 end
 
-function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRank, fields)
-    % Noise matrix keep - P (keep: R with a control, I without), events with and without the
+function res = applySvdCleaning(res, x, viewProjector, resp, dispEventView, t, nEvents, minSpacingSamples, doSvd, svdRank, fields)
+    % More than Python's _apply_svd_cleaning: this also does _svd_noise_matrix and _events_raw_and_clean.
+    % Noise matrix viewProjector - P (viewProjector: R with a control, I without), events with and without the
     % cleaning, and (doSvd) the cleaning itself, in every view named in fields.
     % None of this issues warnings except the two below, but on Octave 11 something in it appears
     % to record an unprinted warning in lastwarn (not reproducible on Octave 7.3), which would hide
     % the caller's last warning (e.g. the short-window one). So lastwarn is restored before this
     % function's own warnings are issued, at its end.
     [lwMsg, lwId] = lastwarn();
-    [P, s, dirs, rank, rankAuto] = ods.svdProjector(x, svdRank, resp);
+    [P, singularValues, nDirections, rankUsed, rankAuto] = ods.svdProjector(x, svdRank, resp);
     warnId = '';
-    if isempty(svdRank) && dirs > 0 && rank == 0
+    if isempty(svdRank) && nDirections > 0 && rankUsed == 0
         % Nothing stands above the noise: P = 0 would wipe out all the elastic motion and leave
         % events picked from rounding residue. Keep every direction (as Python does).
         if doSvd, warnId = 'noStructure'; end
-        P = keep;
-        rank = dirs;   % reports the data's directions; N = 0 either way
-    elseif doSvd && isempty(svdRank) && dirs > 0 && dirs < 10
+        P = viewProjector;
+        rankUsed = nDirections;   % reports the data's directions; N = 0 either way
+    elseif doSvd && isempty(svdRank) && nDirections > 0 && nDirections < 10
         warnId = 'fewDirections';
     end
-    N = keep - P;
+    N = viewProjector - P;
     res.svd = doSvd;
-    res.svdRank = rank;
+    res.svdRank = rankUsed;
     res.svdRankAuto = rankAuto;
-    res.svdDirs = dirs;
-    res.svdS = s;
+    res.svdDirs = nDirections;
+    res.svdS = singularValues;
     res.svdNoise = N;
-    res.eventsRaw = events(u, resp, t, nEvents, minSep);
-    clean = u;
-    clean(:, resp) = u(:, resp) - u(:, resp) * N;
-    res.eventsSvd = events(clean, resp, t, nEvents, minSep);
+    res.eventsRaw = pickEvents(dispEventView, resp, t, nEvents, minSpacingSamples);
+    clean = dispEventView;
+    clean(:, resp) = dispEventView(:, resp) - dispEventView(:, resp) * N;
+    res.eventsSvd = pickEvents(clean, resp, t, nEvents, minSpacingSamples);
     if doSvd
         res.accRaw = res.acc;
         res.dispRaw = res.disp;
         for k = 1:numel(fields)
-            a = res.(fields{k});
-            a(:, resp) = a(:, resp) - a(:, resp) * N;
-            res.(fields{k}) = a;
+            viewArray = res.(fields{k});
+            viewArray(:, resp) = viewArray(:, resp) - viewArray(:, resp) * N;
+            res.(fields{k}) = viewArray;
         end
         res.events = res.eventsSvd;
     else
@@ -202,18 +203,18 @@ function res = svdClean(res, x, keep, resp, u, t, nEvents, minSep, doSvd, svdRan
                 'leaves the data unchanged; check the window holds the event, or set svdRank']);
         case 'fewDirections'
             warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
-                'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], dirs);
+                'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], nDirections);
     end
 end
 
-function ev = events(u, resp, t, nEvents, minSep)
-    ur = u(:, resp);
-    nrm = sqrt(sum(ur .^ 2, 2));
-    idx = ods.findEvents(nrm, nEvents, minSep);
+function ev = pickEvents(dispEventView, resp, t, nEvents, minSpacingSamples)
+    dispResponses = dispEventView(:, resp);
+    normMm = sqrt(sum(dispResponses .^ 2, 2));
+    eventSamples = ods.findEvents(normMm, nEvents, minSpacingSamples);
     ev = struct('index', {}, 't', {}, 'normMm', {}, 'channel', {});
-    for i = idx
-        [~, j] = max(abs(ur(i, :)));
-        ev(end + 1) = struct('index', i, 't', t(i), 'normMm', nrm(i), 'channel', resp(j)); %#ok<AGROW>
+    for sample = eventSamples
+        [~, j] = max(abs(dispResponses(sample, :)));
+        ev(end + 1) = struct('index', sample, 't', t(sample), 'normMm', normMm(sample), 'channel', resp(j)); %#ok<AGROW>
     end
 end
 

@@ -1,94 +1,95 @@
-function outPath = buildViewer(res, outPath, title)
+function outPath = buildViewer(res, outPath, viewerTitle)
 %BUILDVIEWER Write the standalone HTML ODS viewer (same page as the Python tool).
-%   ods.buildViewer(res, outPath, title)
+%   ods.buildViewer(res, outPath, viewerTitle)
 %   Reuses the viewer template in toolbox/resources (a copy of python/src/ods/viewer_template.html,
 %   kept identical by a Python test) and embeds the data as
 %   JSON. The JSON is written by hand rather than with jsonencode so that 1-element
 %   arrays stay arrays and the output is identical in MATLAB and Octave.
-    if nargin < 3, title = 'Shaker test'; end
-    t = res.test;
-    sp = res.sp;
-    keep = sp.f >= res.band(1) * 0.8 & sp.f <= res.band(2);
-    idxMap = zeros(size(sp.f));
-    idxMap(keep) = 0:nnz(keep) - 1;      % JS uses 0-based bins
-    nch = numel(t.channelNames);
+    if nargin < 3, viewerTitle = 'Shaker test'; end
+    test = res.test;
+    spectra = res.sp;
+    inView = spectra.f >= res.band(1) * 0.8 & spectra.f <= res.band(2);
+    binToDisplayIndex = zeros(size(spectra.f));
+    binToDisplayIndex(inView) = 0:nnz(inView) - 1;      % JS uses 0-based bins
+    nch = numel(test.channelNames);
 
-    if strcmpi(t.units, 'g'), toSi = ods.G0(); else, toSi = 1; end
-    if ~isfield(t, 'reference'), t.reference = t.control; end   % hand-built struct
-    if ~isfield(t, 'controls'), t.controls = t.control; end
-    if ~isfield(t, 'controlScheme') || isempty(t.controlScheme), scheme = 'single'; else, scheme = t.controlScheme; end
-    multi = numel(t.controls) > 1;
-    if isempty(t.control), scheme = 'none'; end
-    if isempty(t.control)
+    if strcmpi(test.units, 'g'), toSi = ods.G0(); else, toSi = 1; end
+    if ~isfield(test, 'reference'), test.reference = test.control; end   % hand-built struct
+    if ~isfield(test, 'controls'), test.controls = test.control; end
+    if ~isfield(test, 'controlScheme') || isempty(test.controlScheme), scheme = 'single'; else, scheme = test.controlScheme; end
+    severalControls = numel(test.controls) > 1;
+    if isempty(test.control), scheme = 'none'; end
+    if isempty(test.control)
         % Field data: control -1 tells the page to offer the Absolute view only.
-        ctrl0 = -1;
-        grms = std(t.data(:, t.reference), 1);   % rms at the reference sensor
+        control0 = -1;
+        inputRms = std(test.data(:, test.reference), 1);   % rms at the reference sensor
         excitation = zeros(1, 0);
-    elseif multi   % rms of the combined control spectrum the controller held to the profile
-        ctrl0 = t.control - 1;
-        grms = sqrt(sum(res.Gctrl(2:end)) * (sp.f(2) - sp.f(1)));
-        excitation = t.excitation;
+    elseif severalControls   % rms of the combined control spectrum the controller held to the profile
+        control0 = test.control - 1;
+        inputRms = sqrt(sum(res.Gctrl(2:end)) * (spectra.f(2) - spectra.f(1)));
+        excitation = test.excitation;
     else
-        ctrl0 = t.control - 1;
-        grms = std(t.data(:, t.control), 1) / max(abs(t.channelDirs(t.control, :) * t.excitation(:)), 0.5);   % table rms
-        excitation = t.excitation;
+        control0 = test.control - 1;
+        inputRms = std(test.data(:, test.control), 1) / max(abs(test.channelDirs(test.control, :) * test.excitation(:)), 0.5);   % table rms
+        excitation = test.excitation;
     end
-    meta = sprintf(['{"title":%s,"fs":%s,"df":%s,"n_avg":%d,"units":%s,"to_si":%s,' ...
+    metaJson = sprintf(['{"title":%s,"fs":%s,"df":%s,"n_avg":%d,"units":%s,"to_si":%s,' ...
         '"excitation":%s,"band":%s,"control":%d,"reference":%d,"controls":%s,"scheme":%s,"grms":%s}'], ...
-        jstr(title), num(t.fs), num(sp.f(2) - sp.f(1)), sp.nAvg, jstr(t.units), num(toSi), ...
-        arr(excitation, '%.6g'), arr(res.band, '%.6g'), ctrl0, t.reference - 1, ...
-        arr(reshape(t.controls, 1, []) - 1, '%d'), jstr(scheme), num(grms));
+        jsonString(viewerTitle), jsonNumber(test.fs), jsonNumber(spectra.f(2) - spectra.f(1)), spectra.nAvg, ...
+        jsonString(test.units), jsonNumber(toSi), ...
+        jsonArray(excitation, '%.6g'), jsonArray(res.band, '%.6g'), control0, test.reference - 1, ...
+        jsonArray(reshape(test.controls, 1, []) - 1, '%d'), jsonString(scheme), jsonNumber(inputRms));
 
     chParts = cell(1, nch);
     for c = 1:nch
-        chParts{c} = sprintf('{"name":%s,"node":%d,"dir":%s}', jstr(t.channelNames{c}), ...
-            t.channelNodes(c), arr(round(t.channelDirs(c, :) * 1e6) / 1e6, '%.6g'));
+        chParts{c} = sprintf('{"name":%s,"node":%d,"dir":%s}', jsonString(test.channelNames{c}), ...
+            test.channelNodes(c), jsonArray(round(test.channelDirs(c, :) * 1e6) / 1e6, '%.6g'));
     end
 
-    nodeParts = cell(1, numel(t.nodeIds));
-    for i = 1:numel(t.nodeIds)
-        nodeParts{i} = sprintf('{"id":%d,"x":%s,"y":%s,"z":%s,"base":%s}', t.nodeIds(i), ...
-            num(t.nodeXyz(i, 1)), num(t.nodeXyz(i, 2)), num(t.nodeXyz(i, 3)), jbool(t.nodeIsBase(i)));
+    nodeParts = cell(1, numel(test.nodeIds));
+    for i = 1:numel(test.nodeIds)
+        nodeParts{i} = sprintf('{"id":%d,"x":%s,"y":%s,"z":%s,"base":%s}', test.nodeIds(i), ...
+            jsonNumber(test.nodeXyz(i, 1)), jsonNumber(test.nodeXyz(i, 2)), jsonNumber(test.nodeXyz(i, 3)), jsonBool(test.nodeIsBase(i)));
     end
 
-    lineParts = cell(1, size(t.lines, 1));
-    for i = 1:size(t.lines, 1)
-        lineParts{i} = sprintf('[%d,%d]', t.lines(i, 1), t.lines(i, 2));
+    lineParts = cell(1, size(test.lines, 1));
+    for i = 1:size(test.lines, 1)
+        lineParts{i} = sprintf('[%d,%d]', test.lines(i, 1), test.lines(i, 2));
     end
 
-    proj = ods.nodeProjectors(t.nodeIds, t.channelNodes, t.channelDirs, t.responses);
+    proj = ods.nodeProjectors(test.nodeIds, test.channelNodes, test.channelDirs, test.responses);
     projParts = cell(1, numel(proj));
     for j = 1:numel(proj)
         projParts{j} = sprintf('"%d":{"idx":%s,"P":%s}', proj(j).nodeId, ...
-            arr(proj(j).idx - 1, '%d'), mat(round(proj(j).P * 1e8) / 1e8, '%.8g'));
+            jsonArray(proj(j).idx - 1, '%d'), jsonMatrix(round(proj(j).P * 1e8) / 1e8, '%.8g'));
     end
 
     pkParts = {};
-    for p = res.peaks
-        if keep(p.index)
-            pkParts{end + 1} = sprintf('{"i":%d,"f":%s,"db":%s,"coh":%s}', idxMap(p.index), ...
-                num(p.f), num(p.indicatorDb), num(p.coh)); %#ok<AGROW>
+    for peak = res.peaks
+        if inView(peak.index)
+            pkParts{end + 1} = sprintf('{"i":%d,"f":%s,"db":%s,"coh":%s}', binToDisplayIndex(peak.index), ...
+                jsonNumber(peak.f), jsonNumber(peak.indicatorDb), jsonNumber(peak.coh)); %#ok<AGROW>
         end
     end
 
-    Tk = sp.T(keep, :);
-    json = ['{"meta":' meta, ...
-        ',"f":' arr(sp.f(keep), '%.7g'), ...
+    Tview = spectra.T(inView, :);
+    json = ['{"meta":' metaJson, ...
+        ',"f":' jsonArray(spectra.f(inView), '%.7g'), ...
         ',"ch":[' strjoin(chParts, ',') ']', ...
-        ',"Tre":' mat(real(Tk).', '%.5g'), ...
-        ',"Tim":' mat(imag(Tk).', '%.5g'), ...
-        ',"coh":' mat(sp.coh(keep, :).', '%.4g'), ...
+        ',"Tre":' jsonMatrix(real(Tview).', '%.5g'), ...
+        ',"Tim":' jsonMatrix(imag(Tview).', '%.5g'), ...
+        ',"coh":' jsonMatrix(spectra.coh(inView, :).', '%.4g'), ...
         ',"nodes":[' strjoin(nodeParts, ',') ']', ...
         ',"lines":[' strjoin(lineParts, ',') ']', ...
-        ',"resp":' arr(t.responses - 1, '%d'), ...
-        ',"rigidR":' mat(round(res.rigidR * 1e8) / 1e8, '%.8g'), ...
+        ',"resp":' jsonArray(test.responses - 1, '%d'), ...
+        ',"rigidR":' jsonMatrix(round(res.rigidR * 1e8) / 1e8, '%.8g'), ...
         ',"proj":{' strjoin(projParts, ',') '}', ...
         ',"peaks":[' strjoin(pkParts, ',') ']'];
-    if multi   % table motion per unit of controlled level, for the relative view and base nodes
-        json = [json ',"scale":' arr(res.ctrlScale(keep), '%.6g')];
+    if severalControls   % table motion per unit of controlled level, for the relative view and base nodes
+        json = [json ',"scale":' jsonArray(res.ctrlScale(inView), '%.6g')];
     end
-    if isempty(t.control)   % field data: peaks come from the response ASDs, so plot those
-        json = [json ',"asd":' mat(sp.Gxx(keep, :).', '%.5g')];
+    if isempty(test.control)   % field data: peaks come from the response ASDs, so plot those
+        json = [json ',"asd":' jsonMatrix(spectra.Gxx(inView, :).', '%.5g')];
     end
     json = [json '}'];
     % Escape every < (not only </): "<!--<script" in a name would otherwise switch the HTML parser
@@ -112,12 +113,12 @@ end
 
 % ---- tiny JSON writers (numbers must be finite; NaN/Inf are not valid JSON)
 
-function s = num(v)
+function s = jsonNumber(v)
     if ~isfinite(v), v = 0; end
     s = sprintf('%.10g', v);
 end
 
-function s = arr(v, fmt)
+function s = jsonArray(v, fmt)
     v = v(:)';
     v(~isfinite(v)) = 0;
     if isempty(v)
@@ -129,16 +130,16 @@ function s = arr(v, fmt)
     end
 end
 
-function s = mat(M, fmt)
+function s = jsonMatrix(M, fmt)
 % 2-D matrix as an array of row arrays.
     rows = cell(1, size(M, 1));
     for i = 1:size(M, 1)
-        rows{i} = arr(M(i, :), fmt);
+        rows{i} = jsonArray(M(i, :), fmt);
     end
     s = ['[' strjoin(rows, ',') ']'];
 end
 
-function s = jstr(txt)
+function s = jsonString(txt)
     txt = char(txt);   % a string-class title would otherwise make ['"' txt '"'] a string array
     txt = strrep(txt, '\', '\\');
     txt = strrep(txt, '"', '\"');
@@ -146,6 +147,6 @@ function s = jstr(txt)
     s = ['"' txt '"'];
 end
 
-function s = jbool(b)
+function s = jsonBool(b)
     if b, s = 'true'; else, s = 'false'; end
 end
