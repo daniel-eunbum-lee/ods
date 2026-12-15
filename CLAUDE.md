@@ -76,7 +76,10 @@ reference version.
   `.github/workflows/tests.yml` and `.github/workflows/matlab.yml`.
 - Layout: `python/` (package, `pyproject.toml`, `uv.lock`, tests), `matlab/` (`toolbox/` is what users install, `tests/`), and `testdata/` shared by both. Run `uv` commands from `python/`.
 - Shared language-neutral test cases live in `testdata/cases/` (see `testdata/README.md`).
-- Package manager is `uv` (pinned in CI); keep `python/uv.lock` changes minimal and keep its `revision` line.
+- Package manager is `uv` (pinned in CI); keep `python/uv.lock` changes minimal. Its `revision` line is whatever the
+  pinned uv writes (`version:` in `.github/workflows/tests.yml`, mirrored in `badges.yml`): do not edit it by hand, and
+  expect the first rewrite by the pinned uv to change it (3 to 5). Regenerate the lock with that uv version. A Dependabot
+  lock is accepted as written; CI's `uv sync --locked` checks the packages, not the `revision` line.
 - Quality gates and the SQA approach are described in `docs/sqa.md`. Needs, ConOps, decisions and
   requirements (system `SYS-nn`, detailed `DSR-<area>-<nn>`) are in `docs/se/`. When behaviour
   changes, update `docs/se/requirements.md` (the verification matrix of record; the R1–R19 table in
