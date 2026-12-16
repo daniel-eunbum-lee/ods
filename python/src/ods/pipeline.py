@@ -40,7 +40,7 @@ class SpectralResults:
     peaks: list[Peak]
     band_hz: tuple[float, float]  # (min, max) Hz
     # Shaker test only (None for field data): the combined control ASD in table units (units^2/Hz)
-    # and the real per-bin scale s = sqrt((G_pp / g_p^2) / G_ctrl) applied to T (1 for one control).
+    # and the real per-bin scale s = sqrt((G_pp / g_p^2) / G_control) applied to T (1 for one control).
     control_asd: np.ndarray | None = None
     control_scale: np.ndarray | None = None
 

@@ -153,15 +153,15 @@ def test_sdof_half_sine_relative_displacement_matches_ode(record_metric):
     # Absolute acceleration = z'' + a_b, which the equation of motion gives as -2 zeta wn z' - wn^2 z.
     a_abs = (-2 * ZETA * wn * y[1] - wn**2 * y[0]) / G0  # g
     data = np.column_stack([base, a_abs])
-    for hp, limit in ((0.1, 0.01), (1.0, 0.015)):
-        # At hp 0.1 Hz on 1 s the corner is below the bin spacing: this checks the integration itself.
-        _, disp = filter_and_integrate(data, fs, highpass_hz=hp, units="g", n_baseline=int(0.05 * fs))
+    for highpass_hz, limit in ((0.1, 0.01), (1.0, 0.015)):
+        # At a 0.1 Hz high-pass on 1 s the corner is below the bin spacing: this checks the integration itself.
+        _, disp = filter_and_integrate(data, fs, highpass_hz=highpass_hz, units="g", n_baseline=int(0.05 * fs))
         rel = disp[:, 1] - disp[:, 0]
         peak_err = abs(np.max(np.abs(rel)) / np.max(np.abs(z_mm)) - 1)
         hist_err = np.max(np.abs(rel - z_mm)) / np.max(np.abs(z_mm))
-        record_metric(f"sdof_halfsine_peak_error_hp{hp:g}", peak_err, limit, units="fraction")
-        record_metric(f"sdof_halfsine_history_error_hp{hp:g}", hist_err, 0.02, units="fraction of peak")
-        assert peak_err < limit, f"hp {hp} Hz: peak relative displacement off by {peak_err:.2%}"
+        record_metric(f"sdof_halfsine_peak_error_hp{highpass_hz:g}", peak_err, limit, units="fraction")
+        record_metric(f"sdof_halfsine_history_error_hp{highpass_hz:g}", hist_err, 0.02, units="fraction of peak")
+        assert peak_err < limit, f"high-pass {highpass_hz} Hz: peak relative displacement off by {peak_err:.2%}"
         assert hist_err < 0.02
     assert np.max(np.abs(z_mm)) == pytest.approx(0.789, rel=0.01)  # magnitude sanity: ~0.8 mm
 
@@ -542,7 +542,7 @@ def test_svd_projector_rejects_bad_shapes():
 
 
 def test_svd_restores_the_event_shapes_at_a_low_high_pass(shock, record_metric):
-    """At hp = 2 Hz integrated sensor noise spoils the elastic shapes (MAC ~0.7); the SVD restores them."""
+    """At a 2 Hz high-pass integrated sensor noise spoils the elastic shapes (MAC ~0.7); the SVD restores them."""
     d, sim = shock
     test = load_test(d)
     resp = test.responses

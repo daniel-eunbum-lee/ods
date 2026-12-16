@@ -240,7 +240,7 @@ function testSkewedControl()
         r = ods.runPipeline(sk, opts);
         checkClose(r.spectra.T(:, resp), base.spectra.T(:, resp), 1e-9, 1e-12, sprintf('T, g = %g', g));
         checkClose(r.Trel, base.Trel, 1e-9, 1e-12, sprintf('T_rel, g = %g', g));
-        checkClose(r.Telastic, base.Telastic, 1e-9, 1e-12, sprintf('T_el, g = %g', g));
+        checkClose(r.Telastic, base.Telastic, 1e-9, 1e-12, sprintf('Telastic, g = %g', g));
         checkClose(r.spectra.T(2:end, sk.control), g * ones(numel(r.spectra.f) - 1, 1), 0, 1e-12, ...
             sprintf('control column, g = %g', g));
     end
@@ -367,7 +367,7 @@ function testMultiControl()
 
     res = ods.runPipeline(test, opts);
     gains = test.channelDirs(test.controls, :) * test.excitationAxis(:);
-    checkClose(res.controlAsd, max(res.spectra.Gxx(:, test.controls) ./ (gains' .^ 2), [], 2), 1e-12, 0, 'Gctrl = max of the controls');
+    checkClose(res.controlAsd, max(res.spectra.Gxx(:, test.controls) ./ (gains' .^ 2), [], 2), 1e-12, 0, 'controlAsd = max of the controls');
     check(all(res.controlScale <= 1 + 1e-12), 'max scheme: s <= 1');
     check(all(res.Trel(:, test.control) == 0), 'phase reference has no relative motion');
     [~, k] = min(abs(res.spectra.f - 180));
@@ -650,7 +650,7 @@ function testTransientViews()
             rig.data(:, c) = accv * d';
         end
     end
-    r = ods.runTransient(rig, struct('highpassHz', 4));   % 0.5 s record: hp >= 4 Hz avoids the short-window warning
+    r = ods.runTransient(rig, struct('highpassHz', 4));   % 0.5 s record: highpassHz >= 4 avoids the short-window warning
     resp = test.responses;
     check(max(max(abs(r.dispRelMm(:, resp)))) > 0.01, 'rigid motion is there in the relative view');
     check(max(abs(r.dispElasticMm(:))) < 1e-9 * max(abs(r.dispRelMm(:))), 'rigid motion has no elastic part');
