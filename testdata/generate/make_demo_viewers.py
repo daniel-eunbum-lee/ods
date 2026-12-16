@@ -4,7 +4,7 @@
 * ods_viewer_cantilever.html the base-driven cantilever of the analytical benchmark, same seed, record
                              length and settings as ``python/tests/test_benchmark_cantilever.py``
 * ods_transient_viewer.html  the box under the ``ods synth --shock`` defaults (11 ms, 20 g half-sine in Z),
-                             processed by ``ods transient --t0 0.05 --t1 0.6 --hp 10 --max-points 1500``
+                             processed by ``ods transient --start-s 0.05 --end-s 0.6 --highpass-hz 10 --max-points 1500``
                              (every 2nd sample shown, to keep the page small; SVD noise removal on, its
                              default, with the viewer's switch to turn it off)
 

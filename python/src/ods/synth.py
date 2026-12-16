@@ -261,7 +261,7 @@ def simulate_shock(
     Z = np.zeros((r.size, f.size), dtype=complex)
     for k in range(wn.size):
         Z -= np.outer(modes.phi[:, k] * modes.participation[k], 1.0 / (wn[k] ** 2 - w**2 + 2j * modes.zeta[k] * wn[k] * w))
-    u_rel = np.fft.irfft(Z * (B * G0 * 1e3)[None, :], n=nfft, axis=1)[:, :n_samples]  # (3n, N) mm
+    disp_rel_mm = np.fft.irfft(Z * (B * G0 * 1e3)[None, :], n=nfft, axis=1)[:, :n_samples]  # (3n, N) mm
 
     channels: list[dict] = [{"channel": "CTRL", "node": 100, "direction": f"+{axis_name}", "role": "control"}]
     responses = []
@@ -279,7 +279,7 @@ def simulate_shock(
         "channels": channels,
         "modes": modes,
         "grms_input": float(np.std(base_accel_full_g[:n_samples])),
-        "shock": {"t": t_full[:n_samples], "u_rel": u_rel.T, "pulse_ms": pulse_ms, "peak_g": peak_g, "start_s": start_s},
+        "shock": {"t": t_full[:n_samples], "disp_rel_mm": disp_rel_mm.T, "pulse_ms": pulse_ms, "peak_g": peak_g, "start_s": start_s},
     }
 
 
@@ -348,5 +348,6 @@ def write_test(out_dir: Path, model: BoxModel, sim: dict, fmt: str = "npz") -> N
         phi=modes.phi,
         participation=modes.participation,
         node_ids=np.array(model.node_ids),
-        **({"t": sim["shock"]["t"], "u_rel": sim["shock"]["u_rel"]} if "shock" in sim else {}),
+        # u_rel: old key name of disp_rel_mm, with the same values, through 0.7.x (issue #35, D-19)
+        **({"t": sim["shock"]["t"], "disp_rel_mm": sim["shock"]["disp_rel_mm"], "u_rel": sim["shock"]["disp_rel_mm"]} if "shock" in sim else {}),
     )

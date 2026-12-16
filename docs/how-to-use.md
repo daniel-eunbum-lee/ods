@@ -122,7 +122,7 @@ my_test_z/
 You can copy the templates in [`examples/template/`](../examples/template/), or generate a full CSV example to copy from:
 
 ```powershell
-uv run ods synth --format csv --duration 20 --out data/example_csv
+uv run ods synth --format csv --duration-s 20 --out data/example_csv
 ```
 
 ### Step 3: Describe the geometry
@@ -167,13 +167,15 @@ import numpy as np
 r = np.load("outputs/ods_results.npz")
 r["f"], r["T"], r["T_rel"], r["T_elastic"], r["coherence"], r["Gxx"], r["Gbb"]
 r["peak_f"], r["peak_shapes_mm_per_unit"], r["peak_shapes_elastic_mm_per_unit"]
-r["channels"], r["channel_nodes"], r["channel_dirs"], r["rigid_R"]
+r["channels"], r["channel_nodes"], r["channel_dirs"], r["rigid_projector"]
 r["reference_role"], r["reference_channel"]   # "control" or "reference", and its column (0-based; 1-based in MATLAB's .mat)
 ```
 
-With a control, the npz also has `control_channels`, `control_scheme` (`"single"` with one control and no scheme set), `Gctrl` (the combined control ASD, units²/Hz) and `ctrl_scale` (s, the per-bin scale applied to T; all ones with one control).
+With a control, the npz also has `control_channels`, `control_scheme` (`"single"` with one control and no scheme set), `control_asd` (the combined control ASD, units²/Hz) and `control_scale` (s, the per-bin scale applied to T; all ones with one control).
 
-Field data leaves out `T_rel`, `T_elastic`, `disp_elastic_mm_per_unit`, `peak_shapes_elastic_mm_per_unit` and `rigid_R`.
+Through 0.7.x the files also carry the key names used before 0.7, with the same values: `rigid_R`, `Gctrl` and `ctrl_scale` here; `hp`, `lp`, `baseline`, `t0`, `t1`, `min_spacing`, `svd`, `svd_dirs`, `svd_s` and `rigid_R` in `transient_results.npz`; `u_rel` in a shock test's `truth.npz`. They go in 0.8.0: read the new names.
+
+Field data leaves out `T_rel`, `T_elastic`, `disp_elastic_mm_per_unit`, `peak_shapes_elastic_mm_per_unit` and `rigid_projector`.
 
 The CSV files are UTF-8. Text taken from your input (channel names, units) is written so a spreadsheet shows it as text: a name starting with `=`, `+`, `-` or `@` gets a leading `'` (otherwise Excel would run it as a formula), and a name containing a comma or quote is quoted. The viewer escapes the same text and only runs its own script (it carries a Content-Security-Policy), so a test folder from someone else can't put markup or script in it.
 
@@ -185,15 +187,17 @@ Displacements are **per unit of table acceleration**, e.g. mm per g (field data:
 uv run ods run --help
 ```
 
+Options were renamed in 0.7 to carry their unit (`--fmax` → `--fmax-hz`, `--hp` → `--highpass-hz`, ...; the full list is in [CHANGELOG.md](../CHANGELOG.md)). The old spellings still work through 0.7.x, with a warning naming the new one, and go in 0.8.0. Spell options in full: an abbreviation such as `--prom` now matches both the old and the new name and is refused.
+
 | Option | Default | Use it when |
 |---|---|---|
 | `--df` | 0.625 Hz | Lightly damped peaks need finer resolution (half-power bandwidth = 2ζf_n; aim for ≥ 3 bins across it). Finer Δf means fewer averages |
-| `--fmin`, `--fmax` | 20, 2000 Hz | Your test profile covers a different band |
-| `--prominence` | 3 dB | Too many minor peaks (raise it) or real ones missing (lower it) |
+| `--fmin-hz`, `--fmax-hz` | 20, 2000 Hz | Your test profile covers a different band |
+| `--prominence-db` | 3 dB | Too many minor peaks (raise it) or real ones missing (lower it) |
 | `--min-coh` | 0.5 | Peaks are being rejected for low coherence. Lower this only if you understand why the coherence is low |
 | `--title` | folder name | Heading shown in the viewer |
 
-A synthetic test can be adjusted too: `uv run ods synth --axis X --duration 120 --seed 7 --format csv`.
+A synthetic test can be adjusted too: `uv run ods synth --axis X --duration-s 120 --seed 7 --format csv`.
 
 ## 7. Shock and other transients: `ods transient`
 
@@ -201,7 +205,7 @@ For a shock, a drop or any other single event, the spectral ODS above does not f
 
 ```powershell
 uv run ods synth --shock --out data/shock                 # synthetic 11 ms, 20 g half-sine on the box
-uv run ods transient data/shock --out outputs/shock --hp 10
+uv run ods transient data/shock --out outputs/shock --highpass-hz 10
 ```
 
 It prints the SVD rank it kept (see below), the largest-deflection instants ("events") and writes:
@@ -211,11 +215,11 @@ It prints the SVD rank it kept (see below), the largest-deflection instants ("ev
 | `ods_transient_viewer.html` | Time slider, Play, Absolute / Relative / Elastic, Displacement / Acceleration and **SVD on / SVD off**, the channel time histories with the events marked |
 | `transient_events.csv` | One row per (event, response channel): time, acceleration and displacement in every view |
 | `transient_time_histories.csv` | Event-view displacement (elastic, or absolute for field data) vs. time, decimated like the viewer |
-| `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_R`, `event_*`, the SVD noise removal (`svd`, `svd_rank`, `svd_rank_auto`, `svd_dirs`, `svd_s`, `svd_noise`), and the settings used (`hp`, `lp`, `baseline`, `t0`, `t1`) |
+| `transient_results.npz` | Everything at full rate: `t`, `acc`, `disp_mm`, `acc_rel`, `disp_rel_mm`, `acc_elastic`, `disp_elastic_mm`, `table_acc`, `table_disp_mm`, `rigid_projector`, `event_*`, the SVD noise removal (`svd_applied`, `svd_rank`, `svd_rank_auto`, `svd_n_directions`, `svd_singular_values`, `svd_noise`), and the settings used (`highpass_hz`, `lowpass_hz`, `baseline_s`, `start_s`, `end_s`, `min_spacing_s`) |
 
-The [transient demo](demo/ods_transient_viewer.html) is this example, built with `--t0 0.05 --t1 0.6 --hp 10 --max-points 1500`. The viewer has a **PNG** button on the 3D view and on the time-history plot, and **Save page PNG**. **GIF** records the shape from the time in **from** to the time in **to** (the whole window by default), one displayed sample per frame at 25 frames per second, so a GIF is slow motion, and the caption gives t. Deflections keep the window's fixed scale. A range of more than 240 displayed samples is recorded at 1 in n samples, and the caption says so.
+The [transient demo](demo/ods_transient_viewer.html) is this example, built with `--start-s 0.05 --end-s 0.6 --highpass-hz 10 --max-points 1500`. The viewer has a **PNG** button on the 3D view and on the time-history plot, and **Save page PNG**. **GIF** records the shape from the time in **from** to the time in **to** (the whole window by default), one displayed sample per frame at 25 frames per second, so a GIF is slow motion, and the caption gives t. Deflections keep the window's fixed scale. A range of more than 240 displayed samples is recorded at 1 in n samples, and the caption says so.
 
-**Noise removal (SVD), on by default.** Sensor noise is uncorrelated between channels, while the structure moves in only a few spatial patterns. `ods transient` keeps the dominant patterns of the elastic acceleration (a truncated SVD, rank chosen automatically) and removes the rest from every view. The table and rigid-body motion are left alone. With a low `--hp` this is what keeps the elastic shapes clean:
+**Noise removal (SVD), on by default.** Sensor noise is uncorrelated between channels, while the structure moves in only a few spatial patterns. `ods transient` keeps the dominant patterns of the elastic acceleration (a truncated SVD, rank chosen automatically) and removes the rest from every view. The table and rigid-body motion are left alone. With a low `--highpass-hz` this is what keeps the elastic shapes clean:
 
 ![SVD noise removal on the synthetic box](images/transient-svd.svg)
 
@@ -223,19 +227,19 @@ The viewer's **SVD on / SVD off** buttons switch between the cleaned and the unp
 
 | Option | Default | Use it when |
 |---|---|---|
-| `--t0`, `--t1` | whole record | The record is long: keep the event with quiet time before and after it |
-| `--hp` | 5 Hz | **Always check this one.** Displacement is integrated, so low frequencies (noise, drift) are amplified. Set it to about ¼ of the lowest mode you care about. Lower it for amplitudes of slow isolator motion on clean data; raise it for cleaner elastic shapes. See the table in [method §8](method.md#8-time-domain-ods-for-transients-shock) |
-| `--lp` | none | High-frequency noise or aliasing clutters the acceleration view |
-| `--baseline` | 5 % of the window | The pre-event part is shorter or longer; 0 turns offset removal off |
-| `--n-events`, `--min-spacing` | 5, 10 ms | More or fewer instants, or instants closer together |
+| `--start-s`, `--end-s` | whole record | The record is long: keep the event with quiet time before and after it |
+| `--highpass-hz` | 5 Hz | **Always check this one.** Displacement is integrated, so low frequencies (noise, drift) are amplified. Set it to about ¼ of the lowest mode you care about. Lower it for amplitudes of slow isolator motion on clean data; raise it for cleaner elastic shapes. See the table in [method §8](method.md#8-time-domain-ods-for-transients-shock) |
+| `--lowpass-hz` | none | High-frequency noise or aliasing clutters the acceleration view |
+| `--baseline-s` | 5 % of the window | The pre-event part is shorter or longer; 0 turns offset removal off |
+| `--n-events`, `--min-spacing-s` | 5, 10 ms | More or fewer instants, or instants closer together |
 | `--no-svd` | SVD on | Turns the noise removal off in the outputs (the viewer can still switch it on). Use it to check what the SVD removed, or when an elastic mode has almost no acceleration (see method §8) |
 | `--svd-rank` | automatic | Keeps this many spatial directions instead of the automatic choice. Use it when the automatic rank warns (fewer than 10 independent directions) or drops a mode you can see in the SVD-off view |
 | `--max-points` | 4000 | Samples kept in the viewer and the time-history CSV (every k-th, plus the events) |
 
 Sanity checks:
 
-1. Heed the warning about a window shorter than 2/hp: lengthen the window or raise `--hp`. The response should also have died away before the window ends.
-2. The quiet time before the event should show near-zero motion. A slow drift there means `--hp` is too low, or the baseline span includes the event.
+1. Heed the warning about a window shorter than 2/hp: lengthen the window or raise `--highpass-hz`. The response should also have died away before the window ends.
+2. The quiet time before the event should show near-zero motion. A slow drift there means `--highpass-hz` is too low, or the baseline span includes the event.
 3. The table displacement from a shock with a net velocity change grows without bound. The high-pass bends it back to zero, so judge the Absolute displacement view with that in mind. Relative and Elastic views are not affected.
 4. An event at the very start or end of the window sits in the taper. Widen the window.
 5. Switch **SVD off** in the viewer at an event: the shape should be the same pattern, only noisier. If a motion you expect is in the SVD-off view only, the SVD rank is too low; set `--svd-rank` higher.
@@ -250,12 +254,12 @@ Sanity checks:
 | `excitation_axis applies only to a shaker test` | Field data has no input axis: remove `excitation_axis` from `test.json` |
 | `Record ... shorter than nfft` | Record too short for the requested `--df`. Use a coarser `--df` or a longer record |
 | `Sample rate unknown` | Add `"fs"` to `test.json`, or a `time` column to the CSV |
-| No peaks found | Check the band, then lower `--prominence` or `--min-coh`, and look at the coherence plot |
+| No peaks found | Check the band, then lower `--prominence-db` or `--min-coh`, and look at the coherence plot |
 | Peaks with low γ² | Noise floor (low response), nonlinearity (rattle, impacts, gaps), or a second input source |
 | Shape looks like a travelling wave (low MPC) | Two modes close together. ODS is showing the real mix; use a modal fit if you need them separated |
 | A node moves opposite to its neighbours at the first mode | Sensor direction sign wrong in `channels.csv` |
 | Relative view shows the whole unit moving uniformly at high frequency | This is expected for isolated units: it's the table moving underneath. Switch to Elastic |
-| `ods transient`: the displacement drifts or swings slowly before the event | `--hp` is too low for the noise or offset in the data: raise it, or check the baseline span |
-| `ods transient`: shapes are fine but amplitudes look low | `--hp` removes part of slow (isolator) motion: lower it if the data are clean (see method §8) |
+| `ods transient`: the displacement drifts or swings slowly before the event | `--highpass-hz` is too low for the noise or offset in the data: raise it, or check the baseline span |
+| `ods transient`: shapes are fine but amplitudes look low | `--highpass-hz` removes part of slow (isolator) motion: lower it if the data are clean (see method §8) |
 | `ods transient`: `Only N independent channel directions` warning | Too few response channels for the automatic SVD rank: set `--svd-rank`, or use `--no-svd` |
-| `ods transient`: `No channel direction stands above the noise level` warning | The window holds no event the sensors resolve above their noise (wrong window, or a very weak event). The SVD then leaves the data unchanged; check `--t0/--t1`, or set `--svd-rank` |
+| `ods transient`: `No channel direction stands above the noise level` warning | The window holds no event the sensors resolve above their noise (wrong window, or a very weak event). The SVD then leaves the data unchanged; check `--start-s/--end-s`, or set `--svd-rank` |

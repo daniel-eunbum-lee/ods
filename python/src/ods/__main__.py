@@ -7,14 +7,63 @@ import argparse
 import sys
 import time
 import warnings
+import zipfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from ._compat import REMOVED_IN
 from .io import _check_size, _in_folder, load_test, npz_bytes
 from .pipeline import export_results, run
 from .shapes import mac
 from .viewer import build_viewer
+
+
+class _StoreOption(argparse.Action):
+    """Store an option's value and remember whether its deprecated old spelling gave it.
+
+    argparse would silently keep the last of an option and its old spelling; giving both is an
+    error instead, as for the Python keywords (``ods._compat.renamed_kwargs``).
+    """
+
+    # Not named `deprecated`: argparse 3.13+ sets an instance attribute of that name on every action.
+    is_old_spelling = False
+
+    def __init__(self, option_strings: list[str], dest: str, pair: tuple[str, str], **kwargs: Any) -> None:
+        super().__init__(option_strings, dest, **kwargs)
+        self.pair = pair  # (new spelling, old spelling)
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        given = namespace.__dict__.setdefault("_spelling_given", {})
+        if given.get(self.dest, self.is_old_spelling) != self.is_old_spelling:
+            new, old = self.pair
+            parser.error(f"give {new} or its deprecated old name {old}, not both")
+        given[self.dest] = self.is_old_spelling
+        setattr(namespace, self.dest, values)
+
+
+class _DeprecatedOption(_StoreOption):
+    """The old spelling of a renamed option (issue #35): hidden from --help, warns on stderr, works through 0.7.x."""
+
+    is_old_spelling = True
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        new, old = self.pair
+        print(f"ods: warning: {old} is deprecated and will be removed in {REMOVED_IN}; use {new}", file=sys.stderr)
+        super().__call__(parser, namespace, values, option_string)
+
+
+def _add_renamed_option(parser: argparse.ArgumentParser, new: str, old: str, **kwargs: Any) -> None:
+    """Add option ``new`` and its deprecated old spelling ``old``, which sets the same value.
+
+    The value is stored under ``new`` without the dashes (``--highpass-hz`` -> ``highpass_hz``).
+    Only ``new`` is shown by --help; ``old`` prints a warning naming ``new`` (inventory §1).
+    """
+    dest = new.lstrip("-").replace("-", "_")
+    parser.add_argument(new, dest=dest, action=_StoreOption, pair=(new, old), **kwargs)
+    old_kwargs = {key: value for key, value in kwargs.items() if key not in ("default", "help")}  # type, choices, ...
+    parser.add_argument(old, dest=dest, action=_DeprecatedOption, pair=(new, old), default=argparse.SUPPRESS, help=argparse.SUPPRESS, **old_kwargs)
 
 
 def _cmd_synth(args: argparse.Namespace) -> None:
@@ -23,13 +72,13 @@ def _cmd_synth(args: argparse.Namespace) -> None:
     start_time = time.perf_counter()
     model = build_box_model()
     if args.shock:
-        duration_s = 1.0 if args.duration is None else args.duration
-        sim = simulate_shock(model, args.axis, args.fs, duration_s, pulse_ms=args.pulse_ms, peak_g=args.peak, seed=args.seed)
+        duration_s = 1.0 if args.duration_s is None else args.duration_s
+        sim = simulate_shock(model, args.axis, args.fs, duration_s, pulse_ms=args.pulse_ms, peak_g=args.peak_g, seed=args.seed)
     else:
-        sim = simulate(model, args.axis, args.fs, 60.0 if args.duration is None else args.duration, seed=args.seed)
+        sim = simulate(model, args.axis, args.fs, 60.0 if args.duration_s is None else args.duration_s, seed=args.seed)
     write_test(Path(args.out), model, sim, fmt=args.format)
     modes = sim["modes"]
-    level = f"{args.pulse_ms:g} ms {args.peak:g} g half-sine" if args.shock else f"input {sim['grms_input']:.2f} grms"
+    level = f"{args.pulse_ms:g} ms {args.peak_g:g} g half-sine" if args.shock else f"input {sim['grms_input']:.2f} grms"
     print(
         f"Wrote synthetic test to {args.out} ({sim['data'].shape[0]} samples x {sim['data'].shape[1]} ch, "
         f"{level}, {time.perf_counter() - start_time:.1f} s)"
@@ -79,7 +128,7 @@ def _compare_truth(res, truth_path: Path) -> None:
 def _cmd_run(args: argparse.Namespace) -> None:
     start_time = time.perf_counter()
     test = load_test(args.test_dir)
-    res = run(test, df=args.df, band_hz=(args.fmin, args.fmax), prominence_db=args.prominence, min_coh=args.min_coh)
+    res = run(test, df=args.df, band_hz=(args.fmin_hz, args.fmax_hz), prominence_db=args.prominence_db, min_coh=args.min_coh)
     out = Path(args.out)
     files = export_results(res, out)
     viewer = build_viewer(res, out / "ods_viewer.html", title=args.title or Path(args.test_dir).name)
@@ -107,9 +156,12 @@ def _truth_rows(test, node_index: dict[int, int], resp: np.ndarray) -> tuple[lis
 
 def _compare_shock_truth(res, truth_path: Path) -> None:
     """At each event, compare the relative and elastic displacement with the synthetic truth."""
-    _check_size(npz_bytes(truth_path, ("node_ids", "t", "u_rel"), numeric="u_rel"), truth_path)
+    with zipfile.ZipFile(truth_path) as zip_file:  # the directory only, to pick the key before the size guard
+        names = set(zip_file.namelist())
+    key = "disp_rel_mm" if {"disp_rel_mm", "disp_rel_mm.npy"} & names else "u_rel"  # u_rel: a truth.npz written before 0.7
+    _check_size(npz_bytes(truth_path, ("node_ids", "t", key), numeric=key), truth_path)
     truth = np.load(truth_path)
-    if "u_rel" not in truth.files or not res.test.has_control:
+    if key not in truth.files or not res.test.has_control:
         return  # a random-vibration truth file (nothing to compare in time), or field data
     test = res.test
     node_index = {int(n): i for i, n in enumerate(truth["node_ids"])}
@@ -117,7 +169,7 @@ def _compare_shock_truth(res, truth_path: Path) -> None:
     if resp.size == 0:
         return
     rows, signs = _truth_rows(test, node_index, resp)
-    u_true = truth["u_rel"]  # load once: each NpzFile access decompresses the member again
+    u_true = truth[key]  # load once: each NpzFile access decompresses the member again
     start_sample = int(round(res.t[0] * test.fs))
     # The elastic truth needs every response channel (R is built over all of them): with some
     # channels missing from the truth, compare the relative view only.
@@ -144,13 +196,13 @@ def _cmd_transient(args: argparse.Namespace) -> None:
         warnings.simplefilter("always")
         res = run_transient(
             test,
-            start_s=args.t0,
-            end_s=args.t1,
-            highpass_hz=args.hp,
-            lowpass_hz=args.lp,
-            baseline_s=args.baseline,
+            start_s=args.start_s,
+            end_s=args.end_s,
+            highpass_hz=args.highpass_hz,
+            lowpass_hz=args.lowpass_hz,
+            baseline_s=args.baseline_s,
             n_events=args.n_events,
-            min_spacing_s=args.min_spacing,
+            min_spacing_s=args.min_spacing_s,
             svd=not args.no_svd,
             svd_rank=args.svd_rank,
         )
@@ -183,7 +235,8 @@ def _cmd_transient(args: argparse.Namespace) -> None:
         _compare_shock_truth(res, truth_path)
 
 
-def main(argv: list[str] | None = None) -> None:
+def _build_parser() -> argparse.ArgumentParser:
+    """The ``ods`` argument parser, with its three commands."""
     parser = argparse.ArgumentParser(prog="ods", description=__doc__)
     subparsers = parser.add_subparsers(dest="cmd", required=True)
 
@@ -191,21 +244,21 @@ def main(argv: list[str] | None = None) -> None:
     synth_parser.add_argument("--out", default="data/synthetic", help="test folder to write (default: data/synthetic)")
     synth_parser.add_argument("--axis", default="Z", choices=["X", "Y", "Z"], help="shaker excitation axis (default: Z)")
     synth_parser.add_argument("--fs", type=float, default=5120.0, help="sample rate, Hz (default: 5120)")
-    synth_parser.add_argument("--duration", type=float, default=None, help="seconds (default 60; 1 with --shock)")
+    _add_renamed_option(synth_parser, "--duration-s", "--duration", type=float, default=None, help="record length, s (default 60; 1 with --shock)")
     synth_parser.add_argument("--seed", type=int, default=1, help="random seed; the same seed gives the same data (default: 1)")
     synth_parser.add_argument("--format", default="npz", choices=["npz", "mat", "csv"], help="time-history file format (default: npz)")
     synth_parser.add_argument("--shock", action="store_true", help="a half-sine shock instead of random vibration")
     synth_parser.add_argument("--pulse-ms", type=float, default=11.0, help="shock pulse duration, ms (default: 11)")
-    synth_parser.add_argument("--peak", type=float, default=20.0, help="shock peak acceleration, g (default: 20)")
+    _add_renamed_option(synth_parser, "--peak-g", "--peak", type=float, default=20.0, help="shock peak acceleration, g (default: 20)")
     synth_parser.set_defaults(func=_cmd_synth)
 
     run_parser = subparsers.add_parser("run", help="compute ODS for a test directory")
     run_parser.add_argument("test_dir", help="test folder to read (see docs/data-format.md)")
     run_parser.add_argument("--out", default="outputs", help="folder for the viewer, tables and results (default: outputs)")
     run_parser.add_argument("--df", type=float, default=0.625, help="target frequency resolution, Hz (default: 0.625)")
-    run_parser.add_argument("--fmin", type=float, default=20.0, help="lower edge of the analysis band, Hz (default: 20)")
-    run_parser.add_argument("--fmax", type=float, default=2000.0, help="upper edge of the analysis band, Hz (default: 2000)")
-    run_parser.add_argument("--prominence", type=float, default=3.0, help="peak prominence, dB (default: 3)")
+    _add_renamed_option(run_parser, "--fmin-hz", "--fmin", type=float, default=20.0, help="lower edge of the analysis band, Hz (default: 20)")
+    _add_renamed_option(run_parser, "--fmax-hz", "--fmax", type=float, default=2000.0, help="upper edge of the analysis band, Hz (default: 2000)")
+    _add_renamed_option(run_parser, "--prominence-db", "--prominence", type=float, default=3.0, help="peak prominence, dB (default: 3)")
     run_parser.add_argument(
         "--min-coh", type=float, default=0.5, help="lowest power-weighted coherence, 0 to 1, for a peak to be kept (default: 0.5)"
     )
@@ -215,20 +268,29 @@ def main(argv: list[str] | None = None) -> None:
     transient_parser = subparsers.add_parser("transient", help="time-domain ODS of a shock or other transient")
     transient_parser.add_argument("test_dir", help="test folder to read (see docs/data-format.md)")
     transient_parser.add_argument("--out", default="outputs", help="folder for the viewer, tables and results (default: outputs)")
-    transient_parser.add_argument("--t0", type=float, default=None, help="window start, s (default: record start)")
-    transient_parser.add_argument("--t1", type=float, default=None, help="window end, s (default: record end)")
-    transient_parser.add_argument(
+    _add_renamed_option(transient_parser, "--start-s", "--t0", type=float, default=None, help="window start, s (default: record start)")
+    _add_renamed_option(transient_parser, "--end-s", "--t1", type=float, default=None, help="window end, s (default: record end)")
+    _add_renamed_option(
+        transient_parser,
+        "--highpass-hz",
         "--hp",
         type=float,
         default=5.0,
         help="high-pass corner, Hz: about 1/4 of the lowest mode of interest; lower lets integrated noise and drift in (default: 5)",
     )
-    transient_parser.add_argument("--lp", type=float, default=None, help="low-pass corner, Hz (default: none)")
-    transient_parser.add_argument(
-        "--baseline", type=float, default=None, help="offset-removal span at the window start, s (default 5%% of the window; 0: none)"
+    _add_renamed_option(transient_parser, "--lowpass-hz", "--lp", type=float, default=None, help="low-pass corner, Hz (default: none)")
+    _add_renamed_option(
+        transient_parser,
+        "--baseline-s",
+        "--baseline",
+        type=float,
+        default=None,
+        help="offset-removal span at the window start, s (default 5%% of the window; 0: none)",
     )
     transient_parser.add_argument("--n-events", type=int, default=5, help="instants of largest deflection to report (default: 5)")
-    transient_parser.add_argument("--min-spacing", type=float, default=0.01, help="minimum time between events, s (default: 0.01)")
+    _add_renamed_option(
+        transient_parser, "--min-spacing-s", "--min-spacing", type=float, default=0.01, help="minimum time between events, s (default: 0.01)"
+    )
     transient_parser.add_argument(
         "--no-svd",
         action="store_true",
@@ -238,8 +300,12 @@ def main(argv: list[str] | None = None) -> None:
     transient_parser.add_argument("--max-points", type=int, default=4000, help="time samples kept in the viewer and time-history CSV (default: 4000)")
     transient_parser.add_argument("--title", default=None, help="heading shown in the viewer (default: the test folder name)")
     transient_parser.set_defaults(func=_cmd_transient)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> None:
+    args = _build_parser().parse_args(argv)
+    vars(args).pop("_spelling_given", None)  # the parser's bookkeeping, not a setting
     try:
         args.func(args)
     except (OSError, ValueError) as err:  # bad or missing input: a message, not a traceback

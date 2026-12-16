@@ -95,7 +95,7 @@ function res = runTransient(test, opts)
         % FFT bins, so the high-pass mostly removes the mean (as Python's run_transient warns).
         warning('ods:runTransient:shortWindow', ['The window (%g s) is shorter than 2/hp = %g s, so the %g Hz ' ...
             'high-pass cannot act as designed and the displacement depends on the window length; ' ...
-            'use a longer window or a higher hp'], nSamples / fs, 2 / highpassHz, highpassHz);
+            'use a longer window or a higher high-pass corner'], nSamples / fs, 2 / highpassHz, highpassHz);
     end
     baselineS = getOpt(opts, 'baselineS', 0.05 * nSamples / fs);
     if ~(isfinite(baselineS) && baselineS >= 0 && baselineS <= nSamples / fs)

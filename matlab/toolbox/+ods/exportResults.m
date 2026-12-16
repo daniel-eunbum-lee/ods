@@ -1,6 +1,8 @@
 function written = exportResults(res, outDir)
 %EXPORTRESULTS Write ods_results.mat + CSVs (same CSV layout as the Python tool).
 %   written = ods.exportResults(res, outDir) returns a cellstr of written paths.
+%   ods_results.mat uses the Python NPZ names; through 0.7.x it also carries the old key names
+%   rigid_R, Gctrl and ctrl_scale with the same values (they go in 0.8.0).
     if ~exist(outDir, 'dir'), mkdir(outDir); end
     test = res.test;
     spectra = res.spectra;
@@ -21,11 +23,13 @@ function written = exportResults(res, outDir)
     matVars.disp_mm_per_unit = res.dispMmPerUnit;
     if hasControl
         matVars.T_rel = res.Trel; matVars.T_elastic = res.Telastic;
-        matVars.disp_elastic_mm_per_unit = res.dispElasticMmPerUnit; matVars.rigid_R = res.rigidProjector;
+        matVars.disp_elastic_mm_per_unit = res.dispElasticMmPerUnit; matVars.rigid_projector = res.rigidProjector;
         matVars.reference_role = 'control';
         matVars.control_channels = test.controls;   % 1-based, the phase reference is reference_channel
         matVars.control_scheme = test.controlScheme;
-        matVars.Gctrl = res.controlAsd; matVars.ctrl_scale = res.controlScale;
+        matVars.control_asd = res.controlAsd; matVars.control_scale = res.controlScale;
+        % Old key names, with the same values, through 0.7.x (issue #35, D-19)
+        matVars.rigid_R = res.rigidProjector; matVars.Gctrl = res.controlAsd; matVars.ctrl_scale = res.controlScale;
     else
         matVars.reference_role = 'reference';
     end

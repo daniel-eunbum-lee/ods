@@ -13,13 +13,13 @@ from ods.__main__ import main
 @pytest.fixture(scope="module")
 def synth_dir(tmp_path_factory):
     d = tmp_path_factory.mktemp("cli") / "s"
-    main(["synth", "--out", str(d), "--fs", "1024", "--duration", "8", "--seed", "3"])
+    main(["synth", "--out", str(d), "--fs", "1024", "--duration-s", "8", "--seed", "3"])
     return d
 
 
 def test_synth_writes_a_test_folder_and_lists_the_true_modes(tmp_path, capsys):
     out = tmp_path / "s"
-    main(["synth", "--out", str(out), "--fs", "1024", "--duration", "4", "--format", "csv"])
+    main(["synth", "--out", str(out), "--fs", "1024", "--duration-s", "4", "--format", "csv"])
     text = capsys.readouterr().out
     assert "True modes" in text
     assert {p.name for p in out.iterdir()} >= {"time.csv", "test.json", "geometry.csv", "channels.csv", "lines.csv", "truth.npz"}
@@ -27,7 +27,7 @@ def test_synth_writes_a_test_folder_and_lists_the_true_modes(tmp_path, capsys):
 
 def test_run_writes_outputs_and_compares_with_the_truth(synth_dir, tmp_path, capsys):
     out = tmp_path / "o"
-    main(["run", str(synth_dir), "--out", str(out), "--df", "2", "--fmax", "400", "--title", "cli test"])
+    main(["run", str(synth_dir), "--out", str(out), "--df", "2", "--fmax-hz", "400", "--title", "cli test"])
     text = capsys.readouterr().out
     assert "peaks:" in text and "MAC abs" in text  # truth.npz in the folder triggers the comparison
     names = {p.name for p in out.iterdir()}

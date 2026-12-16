@@ -175,7 +175,7 @@ def test_box_shock_matches_the_noise_free_truth(shock_clean, record_metric):
     test = load_test(d)
     with pytest.warns(UserWarning, match="shorter than 2/hp"):  # a negligible high-pass, on purpose
         res = run_transient(test, highpass_hz=0.1)
-    u = sim["shock"]["u_rel"]  # (N, 3n): channels are axis-aligned triaxes in DOF order
+    u = sim["shock"]["disp_rel_mm"]  # (N, 3n): channels are axis-aligned triaxes in DOF order
     resp = test.responses
     err_rel = np.max(np.abs(res.disp_rel_mm[:, resp] - u)) / np.max(np.abs(u))
     el = u @ res.rigid_projector.T
@@ -193,7 +193,7 @@ def test_box_shock_event_shapes_with_sensor_noise(shock, record_metric):
     test = load_test(d)
     res = run_transient(test, highpass_hz=10.0)
     resp = test.responses
-    el = sim["shock"]["u_rel"] @ res.rigid_projector.T
+    el = sim["shock"]["disp_rel_mm"] @ res.rigid_projector.T
     assert len(res.events) == 5
     true_peak = int(np.argmax(np.linalg.norm(el, axis=1)))
     assert abs(res.events[0].sample_index - true_peak) <= 1
@@ -355,7 +355,7 @@ def test_window_shorter_than_two_high_pass_periods_warns(shock, recwarn):
 
 
 def test_cli_prints_the_short_window_warning_in_one_line(shock, tmp_path, capsys):
-    main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--t0", "0.08", "--t1", "0.2"])
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--start-s", "0.08", "--end-s", "0.2"])
     assert re.search(r"^ods: warning: The window \(0\.1\d* s\) is shorter than 2/hp = 0\.4 s", capsys.readouterr().err, re.M)
     with pytest.raises(SystemExit, match="max-points must be >= 2"):
         main(["transient", str(shock[0]), "--out", str(tmp_path / "p"), "--max-points", "1"])
@@ -414,8 +414,9 @@ def test_export_writes_every_view_and_safe_csv(shock, tmp_path):
     paths = export_transient(res, tmp_path, max_points=1000)
     assert {p.name for p in paths} == {"transient_results.npz", "transient_events.csv", "transient_time_histories.csv"}
     z = np.load(tmp_path / "transient_results.npz")
-    assert {"t", "acc", "disp_mm", "acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_R", "table_acc", "event_t"} <= set(z.files)
-    assert np.array_equal(z["disp_elastic_mm"], res.disp_elastic_mm) and float(z["hp"]) == res.highpass_hz and np.isnan(z["lp"])
+    expected_keys = {"t", "acc", "disp_mm", "acc_rel", "disp_rel_mm", "acc_elastic", "disp_elastic_mm", "rigid_projector", "table_acc", "event_t"}
+    assert expected_keys <= set(z.files)
+    assert np.array_equal(z["disp_elastic_mm"], res.disp_elastic_mm) and float(z["highpass_hz"]) == res.highpass_hz and np.isnan(z["lowpass_hz"])
     rows = (tmp_path / "transient_events.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1 + 3 * test.responses.size
     assert rows[0].split(",")[-1] == "disp_elastic_mm"
@@ -546,7 +547,7 @@ def test_svd_restores_the_event_shapes_at_a_low_high_pass(shock, record_metric):
     test = load_test(d)
     resp = test.responses
     raw, res = run_transient(test, highpass_hz=2.0, svd=False), run_transient(test, highpass_hz=2.0)
-    el = sim["shock"]["u_rel"] @ res.rigid_projector.T
+    el = sim["shock"]["disp_rel_mm"] @ res.rigid_projector.T
     worst_raw = min(mac(raw.disp_elastic_mm[e.sample_index, resp], el[e.sample_index]) for e in raw.events[:3])
     worst = min(mac(res.disp_elastic_mm[e.sample_index, resp], el[e.sample_index]) for e in res.events[:3])
     record_metric("box_shock_event_mac_elastic_min_hp2_svd", worst, 0.99, op=">")
@@ -680,13 +681,13 @@ def test_export_records_the_svd(shock, tmp_path):
     res = run_transient(test, n_events=2)
     export_transient(res, tmp_path / "on")
     z = np.load(tmp_path / "on" / "transient_results.npz")
-    assert bool(z["svd"]) and int(z["svd_rank"]) == res.svd_rank and int(z["svd_dirs"]) == res.svd_n_directions
-    assert int(z["svd_rank_auto"]) == res.svd_rank_auto and np.array_equal(z["svd_s"], res.svd_singular_values)
+    assert bool(z["svd_applied"]) and int(z["svd_rank"]) == res.svd_rank and int(z["svd_n_directions"]) == res.svd_n_directions
+    assert int(z["svd_rank_auto"]) == res.svd_rank_auto and np.array_equal(z["svd_singular_values"], res.svd_singular_values)
     assert np.array_equal(z["svd_noise"], res.svd_noise) and np.array_equal(z["disp_elastic_mm"], res.disp_elastic_mm)
     off = run_transient(test, n_events=2, svd=False)
     export_transient(off, tmp_path / "off")
     z = np.load(tmp_path / "off" / "transient_results.npz")
-    assert not bool(z["svd"]) and np.array_equal(z["disp_elastic_mm"], off.disp_elastic_mm)
+    assert not bool(z["svd_applied"]) and np.array_equal(z["disp_elastic_mm"], off.disp_elastic_mm)
     # the time-history CSV keeps the samples of both event sets, as the viewer does
     hist = np.loadtxt(tmp_path / "off" / "transient_time_histories.csv", delimiter=",", skiprows=1)
     for e in off.events_svd + off.events_raw:
@@ -694,13 +695,13 @@ def test_export_records_the_svd(shock, tmp_path):
 
 
 def test_cli_svd_options(shock, tmp_path, capsys):
-    main(["transient", str(shock[0]), "--out", str(tmp_path / "a"), "--hp", "2"])
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "a"), "--highpass-hz", "2"])
     out = capsys.readouterr().out
     assert re.search(r"^SVD noise removal: rank \d+ of 21 \(auto\)$", out, re.M)
-    main(["transient", str(shock[0]), "--out", str(tmp_path / "b"), "--hp", "2", "--no-svd"])
+    main(["transient", str(shock[0]), "--out", str(tmp_path / "b"), "--highpass-hz", "2", "--no-svd"])
     out = capsys.readouterr().out
     assert re.search(r"^SVD noise removal: off \(rank \d+ of 21 in the viewer's switch\)$", out, re.M)
-    assert not bool(np.load(tmp_path / "b" / "transient_results.npz")["svd"])
+    assert not bool(np.load(tmp_path / "b" / "transient_results.npz")["svd_applied"])
     main(["transient", str(shock[0]), "--out", str(tmp_path / "c"), "--svd-rank", "5"])
     assert re.search(r"^SVD noise removal: rank 5 of 21 \(set by --svd-rank; auto \d+\)$", capsys.readouterr().out, re.M)
     with pytest.raises(SystemExit, match=r"ods: error: svd_rank must be an integer from 1 to 21"):
@@ -714,10 +715,10 @@ def test_cli_svd_options(shock, tmp_path, capsys):
 
 def test_cli_synth_shock_and_transient(tmp_path, capsys):
     d, out = tmp_path / "s", tmp_path / "o"
-    main(["synth", "--shock", "--out", str(d), "--fs", "4096", "--duration", "0.5", "--pulse-ms", "6", "--peak", "50"])
+    main(["synth", "--shock", "--out", str(d), "--fs", "4096", "--duration-s", "0.5", "--pulse-ms", "6", "--peak-g", "50"])
     assert "6 ms 50 g half-sine" in capsys.readouterr().out
-    assert "u_rel" in np.load(d / "truth.npz").files
-    main(["transient", str(d), "--out", str(out), "--hp", "10", "--n-events", "3", "--max-points", "800", "--title", "cli shock"])
+    assert {"disp_rel_mm", "u_rel"} <= set(np.load(d / "truth.npz").files)
+    main(["transient", str(d), "--out", str(out), "--highpass-hz", "10", "--n-events", "3", "--max-points", "800", "--title", "cli shock"])
     text = capsys.readouterr().out
     assert "3 events (elastic displacement)" in text and "high-pass 10 Hz" in text and "MAC el" in text
     assert {p.name for p in out.iterdir()} == {"transient_results.npz", "transient_events.csv", "transient_time_histories.csv", "ods_transient_viewer.html"}
@@ -726,12 +727,12 @@ def test_cli_synth_shock_and_transient(tmp_path, capsys):
 
 def test_cli_transient_reports_bad_options_in_one_line(shock, tmp_path):
     with pytest.raises(SystemExit, match=r"ods: error: highpass_hz must be"):
-        main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--hp", "0"])
+        main(["transient", str(shock[0]), "--out", str(tmp_path / "o"), "--highpass-hz", "0"])
 
 
 def test_cli_transient_on_a_random_vibration_test_skips_the_truth_comparison(tmp_path, capsys):
     d = tmp_path / "r"
-    main(["synth", "--out", str(d), "--fs", "1024", "--duration", "2"])
+    main(["synth", "--out", str(d), "--fs", "1024", "--duration-s", "2"])
     capsys.readouterr()
     main(["transient", str(d), "--out", str(tmp_path / "o")])
     assert "MAC el" not in capsys.readouterr().out  # random truth has no time history to compare

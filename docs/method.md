@@ -63,7 +63,7 @@ u(f) = T_view(f) · g₀ / (−ω²)        [m per g]  → reported in mm per g 
 A peak indicator is formed as the channel norm of the absolute transmissibility, ‖T(f)‖ = √Σ|Tᵢ|². With a single reference this plays the role of a CMIF. Peaks are found with `scipy.signal.find_peaks` and must pass four gates:
 
 - inside `[fmin, fmax]` (the search runs on the whole curve and out-of-band peaks are dropped afterwards, so a band edge on a slope is never reported as a peak);
-- prominence ≥ `--prominence` dB;
+- prominence ≥ `--prominence-db` dB;
 - at least 3 Hz from any higher peak (within 3 Hz only the highest survives);
 - |T|²-weighted coherence ≥ `--min-coh`.
 
@@ -146,7 +146,7 @@ Everything above assumes stationary data: Welch averaging smears a single event,
 **Steps.** Steps 1 to 4 are the same for every channel, and all linear:
 
 1. **Window** [t0, t1): it should hold the event with quiet time on both sides. Memory scales with the window.
-2. **Baseline.** Subtract each channel's mean over the first `--baseline` seconds (default 5 % of the window). Otherwise an accelerometer offset integrates into a parabola.
+2. **Baseline.** Subtract each channel's mean over the first `--baseline-s` seconds (default 5 % of the window). Otherwise an accelerometer offset integrates into a parabola.
 3. **Taper and pad.** A raised-cosine taper over 2 % at each end, then zero padding to a power of two ≥ 2N. The circular FFT then neither steps at the ends nor wraps the response onto itself.
 4. **Zero-phase filter and integration** on the FFT grid:
 
@@ -180,7 +180,7 @@ Acceleration sets the subspace, not displacement. Integration piles the sensor n
 
 ![SVD noise removal on the synthetic box](images/transient-svd.svg)
 
-| `--hp` (Hz) | Worst elastic MAC at the 3 largest events, without → with SVD | rms elastic error, without → with |
+| `--highpass-hz` (Hz) | Worst elastic MAC at the 3 largest events, without → with SVD | rms elastic error, without → with |
 |---|---|---|
 | 2 | 0.78 → 0.998 | 4.9 → 1.4 µm |
 | 5 | 0.991 → 0.999 | 1.3 → 0.56 µm |
@@ -195,14 +195,14 @@ Limits:
 - A mode with much displacement but little acceleration (very low frequency) can fall below the threshold. Compare the SVD-off view, and raise `--svd-rank` if needed.
 - With fewer than 10 non-null directions, the median does not reliably sit in the noise. `ods transient` warns, and `--svd-rank` should then be set by hand.
 - When no direction clears the threshold (no event above the sensor noise in the window), a rank of 0 would remove all the elastic motion. `ods transient` warns instead and leaves the data unchanged.
-- A low `--lp` makes the noise band-limited in time, so it has fewer independent samples than N. The threshold is then a little low and keeps some noise (the safe side).
+- A low `--lowpass-hz` makes the noise band-limited in time, so it has fewer independent samples than N. The threshold is then a little low and keeps some noise (the safe side).
 - The SVD removes noise that is incoherent between channels. Noise common to several channels (a ground loop, cable motion on a shared harness) looks like motion and is kept.
 
-**Events** are the analogue of peaks. They are the `--n-events` largest local maxima of the channel norm ‖u(t)‖ over the response channels, at least `--min-spacing` apart. u is the elastic displacement, or the absolute displacement for field data, after the SVD when it is on. Both event sets are computed, so the viewer can switch.
+**Events** are the analogue of peaks. They are the `--n-events` largest local maxima of the channel norm ‖u(t)‖ over the response channels, at least `--min-spacing-s` apart. u is the elastic displacement, or the absolute displacement for field data, after the SVD when it is on. Both event sets are computed, so the viewer can switch.
 
 **Choosing the high-pass.** Integration divides by ω², so anything at low frequency is amplified: sensor noise, offset drift, and the base displacement itself (a shock with a net velocity change has a displacement ramp). The high-pass trades amplitude against noise:
 
-| `--hp` (Hz) | Relative-displacement error vs. truth (% of peak) | Elastic MAC at the 5 events |
+| `--highpass-hz` (Hz) | Relative-displacement error vs. truth (% of peak) | Elastic MAC at the 5 events |
 |---|---|---|
 | 2 | 1.7 | 0.68 to 0.92 (integrated noise dominates the small elastic part) |
 | 5 (default) | 4.0 | 0.97 to 0.995 |

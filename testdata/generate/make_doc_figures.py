@@ -73,7 +73,7 @@ def _compute() -> dict:
         raw = run_transient(test, highpass_hz=HP, svd=False)
         res = run_transient(test, highpass_hz=HP)
     resp = test.responses
-    truth = sim["shock"]["u_rel"] @ res.rigid_projector.T  # (N, nresp) elastic truth
+    truth = sim["shock"]["disp_rel_mm"] @ res.rigid_projector.T  # (N, nresp) elastic truth
     j = int(np.argmax(np.abs(truth).max(axis=0)))  # the channel with the largest elastic motion
     s = res.svd_singular_values[: res.svd_n_directions]
     tau = gavish_donoho_omega(res.svd_n_directions / res.t.size) * float(np.median(s))

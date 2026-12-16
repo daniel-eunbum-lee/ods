@@ -37,17 +37,20 @@ SPECTRAL_NPZ_FIELD = {
     "reference_channel", "reference_role",
 }  # fmt: skip
 SPECTRAL_NPZ_CONTROL = SPECTRAL_NPZ_FIELD | {
-    "Gctrl", "T_elastic", "T_rel", "control_channels", "control_scheme", "ctrl_scale", "disp_elastic_mm_per_unit",
-    "peak_shapes_elastic_mm_per_unit", "rigid_R",
+    "control_asd", "T_elastic", "T_rel", "control_channels", "control_scheme", "control_scale", "disp_elastic_mm_per_unit",
+    "peak_shapes_elastic_mm_per_unit", "rigid_projector",
+    "Gctrl", "ctrl_scale", "rigid_R",  # old key names, same values, through 0.7.x
 }  # fmt: skip
 TRANSIENT_NPZ_CONTROL = {
-    "acc", "acc_elastic", "acc_rel", "baseline", "channel_dirs", "channel_nodes", "channels", "control_channels",
+    "acc", "acc_elastic", "acc_rel", "channel_dirs", "channel_nodes", "channels", "control_channels",
     "disp_elastic_mm", "disp_mm", "disp_rel_mm", "event_channel", "event_index", "event_norm_mm", "event_t",
-    "event_view", "fs", "hp", "lp", "min_spacing", "reference_role", "rigid_R", "svd", "svd_dirs", "svd_noise",
-    "svd_rank", "svd_rank_auto", "svd_s", "t", "t0", "t1", "table_acc", "table_disp_mm", "units",
+    "event_view", "fs", "highpass_hz", "lowpass_hz", "min_spacing_s", "reference_role", "rigid_projector", "svd_applied",
+    "svd_n_directions", "svd_noise", "svd_rank", "svd_rank_auto", "svd_singular_values", "t", "start_s", "end_s", "baseline_s",
+    "table_acc", "table_disp_mm", "units",
+    "baseline", "hp", "lp", "min_spacing", "rigid_R", "svd", "svd_dirs", "svd_s", "t0", "t1",  # old key names, through 0.7.x
 }  # fmt: skip
 TRUTH_NPZ_RANDOM = {"fn", "node_ids", "participation", "phi", "zeta"}
-TRUTH_NPZ_SHOCK = TRUTH_NPZ_RANDOM | {"t", "u_rel"}
+TRUTH_NPZ_SHOCK = TRUTH_NPZ_RANDOM | {"t", "disp_rel_mm", "u_rel"}  # u_rel: old key name, through 0.7.x
 
 PEAKS_CSV_FIELD = "peak,f_hz,mpc_abs,channel,node,dx,dy,dz,T_mag,T_phase_deg,disp_mm_per_g_ref,disp_phase_deg,coherence"
 PEAKS_CSV_CONTROL = (
@@ -56,12 +59,13 @@ PEAKS_CSV_CONTROL = (
 )
 EVENTS_CSV_CONTROL = "event,t_s,norm_mm,channel,node,dx,dy,dz,acc_g,disp_mm,acc_rel_g,disp_rel_mm,acc_elastic_g,disp_elastic_mm"
 
+# --help shows the new spellings only; the old ones (--hp, --t0, ...) still work through 0.7.x, hidden
 CLI_OPTIONS = {
-    "synth": {"--out", "--axis", "--fs", "--duration", "--seed", "--format", "--shock", "--pulse-ms", "--peak"},
-    "run": {"--out", "--df", "--fmin", "--fmax", "--prominence", "--min-coh", "--title"},
+    "synth": {"--out", "--axis", "--fs", "--duration-s", "--seed", "--format", "--shock", "--pulse-ms", "--peak-g"},
+    "run": {"--out", "--df", "--fmin-hz", "--fmax-hz", "--prominence-db", "--min-coh", "--title"},
     "transient": {
-        "--out", "--t0", "--t1", "--hp", "--lp", "--baseline", "--n-events", "--min-spacing", "--no-svd", "--svd-rank",
-        "--max-points", "--title",
+        "--out", "--start-s", "--end-s", "--highpass-hz", "--lowpass-hz", "--baseline-s", "--n-events", "--min-spacing-s",
+        "--no-svd", "--svd-rank", "--max-points", "--title",
     },
 }  # fmt: skip
 

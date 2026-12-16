@@ -229,7 +229,7 @@ def test_shaker_viewer_data_has_every_view(both, tmp_path):
 
 
 def test_cli_runs_field_data_and_compares_with_the_truth(both, tmp_path, capsys):
-    main(["run", str(both[1]), "--out", str(tmp_path / "o"), "--df", "2", "--fmax", "400"])
+    main(["run", str(both[1]), "--out", str(tmp_path / "o"), "--df", "2", "--fmax-hz", "400"])
     text = capsys.readouterr().out
     assert "absolute view only" in text and "MAC abs" in text and "MAC rel" not in text
 

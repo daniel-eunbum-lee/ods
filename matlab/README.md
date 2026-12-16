@@ -61,7 +61,7 @@ Options for `ods.processTransient` / `ods.runTransient` (all optional): `startS`
 
 ## Outputs
 
-These are the same as the Python version, except that `ods_results.mat` replaces `ods_results.npz`. The variable names are identical: `f`, `T`, `T_rel`, `T_elastic`, `coherence`, `Gxx`, `Gbb`, `peak_f`, `peak_index` (1-based), `peak_shapes_mm_per_unit`, `peak_shapes_elastic_mm_per_unit`, `rigid_R`, …
+These are the same as the Python version, except that `ods_results.mat` replaces `ods_results.npz`. The variable names are identical: `f`, `T`, `T_rel`, `T_elastic`, `coherence`, `Gxx`, `Gbb`, `peak_f`, `peak_index` (1-based), `peak_shapes_mm_per_unit`, `peak_shapes_elastic_mm_per_unit`, `rigid_projector`, …
 
 ## Functions
 

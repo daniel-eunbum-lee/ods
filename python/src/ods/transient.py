@@ -334,7 +334,7 @@ def run_transient(
     if need_bytes > MAX_TIME_DATA_BYTES:
         raise ValueError(
             f"Window would need {need_bytes / 2**30:.3g} GiB of memory, above the {MAX_TIME_DATA_BYTES / 2**30:.3g} GiB "
-            "limit (ods.io.MAX_TIME_DATA_BYTES); choose a shorter window with --t0/--t1"
+            "limit (ods.io.MAX_TIME_DATA_BYTES); choose a shorter window with --start-s/--end-s"
         )
     if highpass_hz * n_samples / fs < 2:
         # H is sampled every fs/nfft <= 1/(2T) Hz: with fewer than two high-pass periods in the
@@ -342,7 +342,7 @@ def run_transient(
         # the mean and the displacement depends on the window length (measured: up to 3x off).
         warnings.warn(
             f"The window ({n_samples / fs:g} s) is shorter than 2/hp = {2 / highpass_hz:g} s, so the {highpass_hz:g} Hz high-pass cannot act "
-            "as designed and the displacement depends on the window length; use a longer window or a higher hp",
+            "as designed and the displacement depends on the window length; use a longer window or a higher high-pass corner",
             stacklevel=2,
         )
     if baseline_s is None:
@@ -490,13 +490,15 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
     written: list[Path] = []
     control_only_arrays = (
         dict(acc_rel=res.acc_rel, disp_rel_mm=res.disp_rel_mm, acc_elastic=res.acc_elastic, disp_elastic_mm=res.disp_elastic_mm,
-             table_acc=res.table_acc, table_disp_mm=res.table_disp_mm, rigid_R=res.rigid_projector, control_channels=test.controls)
+             table_acc=res.table_acc, table_disp_mm=res.table_disp_mm, rigid_projector=res.rigid_projector, control_channels=test.controls,
+             rigid_R=res.rigid_projector)  # rigid_R: old key name, through 0.7.x (issue #35, D-19)
         if test.has_control
         else {}
     )
     svd_fields = (  # absent only for a hand-built result (None would be saved as a pickled object)
-        dict(svd=res.svd_applied, svd_rank=res.svd_rank, svd_rank_auto=res.svd_rank_auto, svd_dirs=res.svd_n_directions,
-             svd_s=res.svd_singular_values, svd_noise=res.svd_noise)
+        dict(svd_applied=res.svd_applied, svd_rank=res.svd_rank, svd_rank_auto=res.svd_rank_auto, svd_n_directions=res.svd_n_directions,
+             svd_singular_values=res.svd_singular_values, svd_noise=res.svd_noise,
+             svd=res.svd_applied, svd_dirs=res.svd_n_directions, svd_s=res.svd_singular_values)  # last three: old key names
         if res.svd_noise is not None
         else {}
     )
@@ -513,6 +515,13 @@ def export_transient(res: TransientResults, out_dir: Path, max_points: int = 400
         event_t=np.array([event.t for event in res.events]),
         event_norm_mm=np.array([event.norm_mm for event in res.events]),
         event_channel=np.array([event.channel for event in res.events], dtype=int),
+        highpass_hz=res.highpass_hz,
+        lowpass_hz=np.nan if res.lowpass_hz is None else res.lowpass_hz,
+        baseline_s=res.baseline_s,
+        start_s=res.window_s[0],
+        end_s=res.window_s[1],
+        min_spacing_s=res.min_spacing_s,
+        # Old key names, with the same values, through 0.7.x (issue #35, D-19)
         hp=res.highpass_hz,
         lp=np.nan if res.lowpass_hz is None else res.lowpass_hz,
         baseline=res.baseline_s,

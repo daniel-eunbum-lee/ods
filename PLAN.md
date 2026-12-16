@@ -99,3 +99,46 @@ scaled per bin by s = sqrt((G_pp/g_p²)/G_ctrl) to the combined control level.
    Viewer: `controls`, `scheme`, `scale` (rel view and base nodes), labels. New CSP hash.
 4. MATLAB mirror; shared case `parity-box-multi` (generator `make_multicontrol_fixture.py`).
 5. Tests, docs (data-format, method §7, how-to-use, sqa R17, CHANGELOG), reviewer.
+
+## Phase 8 — Issue #35: readable names (rename plan, release 0.7.0)
+What is renamed and how old names keep working: [`docs/se/rename-inventory.md`](docs/se/rename-inventory.md)
+(§1 rules, §2 settings, §3 result fields, §4 functions; its §6 is the pull-request plan this
+section tracks). Decisions D-23 to D-38 are in [`docs/se/decisions.md`](docs/se/decisions.md).
+Every step: the Python and MATLAB suites pass with unchanged values, outputs are compared with
+`main`, an independent reviewer checks the change, CI (5 checks) passes, then merge.
+Old public names keep working through 0.7.x with a warning and go in 0.8.0.
+
+Step (inventory §6 PR) — scope — status:
+1. Step 1 (PR 1) — inventory, decisions D-23 to D-37, tests that pin today's names — merged, #44.
+2. Step 2 (PR 2) — help text for command-line options that had none; no renames — merged, #45.
+3. Step 3 (PR 3) — Python local variables and private helpers — merged, #46.
+4. Step 3b (PR 3) — Python internal functions and arguments (no aliases, D-23) — merged, #47.
+5. Step 4 (PR 4) — MATLAB internal names, built-in shadowing (D-32, D-33, D-38) — merged, #48.
+6. Step 5a (PR 5) — viewer page-data keys; demo pages rebuilt — merged, #49.
+7. Step 5b (PR 5) — viewer JavaScript names — merged, #50.
+8. Step 6 (PR 6) — Python public API: keywords, result fields, `SpectralResults`,
+   `export_results`; old names warn (`DeprecationWarning`) — merged, #51.
+9. Step 7 (PR 7) — MATLAB public names: options, result-struct fields (old copies kept),
+   `filterAndIntegrate`; old names warn (`ods:deprecated:<old>`) — merged, #52.
+10. Step 8 (PR 8) — command line and NPZ/MAT keys — merged, #53:
+    1. CLI options (inventory §2, S-01 to S-09): `--hp` → `--highpass-hz`, `--lp` → `--lowpass-hz`,
+       `--baseline` → `--baseline-s`, `--min-spacing` → `--min-spacing-s`, `--t0`/`--t1` →
+       `--start-s`/`--end-s`, `--prominence` → `--prominence-db`, `--fmin`/`--fmax` →
+       `--fmin-hz`/`--fmax-hz`, `--duration` → `--duration-s`, `--peak` → `--peak-g`. Old spellings
+       accepted, hidden from `--help`, with a warning naming the new one.
+    2. NPZ/MAT keys written under both names (D-19, D-26), Python and MATLAB: spectral `rigid_R`,
+       `Gctrl`, `ctrl_scale`; transient `hp`, `lp`, `baseline`, `min_spacing`, `t0`, `t1`, `svd`,
+       `svd_dirs`, `svd_s`, `rigid_R`; shock truth `u_rel` → `disp_rel_mm` (readers take either).
+       CSV columns, output file names and golden test data unchanged (D-26, D-30).
+    3. Tests: pins in `test_public_names.py` / `testPublicNames`, deprecation tests, CLI error
+       messages name the new options; outputs compared with `main` (new keys equal old ones).
+    4. Docs that name these options and keys (`README.md`, `docs/how-to-use.md`, `docs/method.md`,
+       `matlab/README.md`, examples); DSR-MNT-10 evidence; CHANGELOG entry.
+11. Step 9 (PR 9) — documentation sweep (repository search finds old names only in `CHANGELOG.md`
+    and the compatibility code, DSR-MNT-05), CHANGELOG old → new map, `requirements.md` status,
+    demo pages and figure rebuilt, version 0.7.0 — to do. Ask before tagging the release.
+    Left for it (step 8 review): shorthand for old names in prose, e.g. `hp = 2 Hz` and `Window [t0, t1)`
+    in `docs/method.md`, and `hp`, `lp`, `baseline` in DSR-TRN-04, DSR-TRN-14 and DSR-PROV-02 (`2/hp` is kept as notation).
+
+After #35: issue #33 (MIMO combined output), issues #41 to #43, work on D-04, D-05, D-10, D-34.
+Removing the old names is a 0.8.0 change.

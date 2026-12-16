@@ -226,8 +226,8 @@ def test_export_writes_the_control_spectrum(multi, tmp_path):
     z = np.load(tmp_path / "ods_results.npz")
     assert str(z["control_scheme"]) == "max" and z["control_channels"].tolist() == multi.test.controls.tolist()
     assert int(z["reference_channel"]) == multi.test.control
-    np.testing.assert_array_equal(z["Gctrl"], multi.control_asd)
-    np.testing.assert_array_equal(z["ctrl_scale"], multi.control_scale)
+    np.testing.assert_array_equal(z["control_asd"], multi.control_asd)
+    np.testing.assert_array_equal(z["control_scale"], multi.control_scale)
     header = (tmp_path / "asd.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
     assert header[-1] == "control_max_g^2/Hz" and len(header) == len(multi.test.channel_names) + 2
 
@@ -260,7 +260,7 @@ def test_single_control_viewer_has_no_scale(single, tmp_path):
 
 
 def test_cli_runs_a_multi_control_test(tmp_path, capsys):
-    main(["run", str(MULTI), "--out", str(tmp_path / "o"), "--df", "4", "--fmax", "450"])
+    main(["run", str(MULTI), "--out", str(tmp_path / "o"), "--df", "4", "--fmax-hz", "450"])
     assert "3 controls (max)" in capsys.readouterr().out
     assert (tmp_path / "o" / "ods_viewer.html").is_file()
 

@@ -77,7 +77,7 @@ Without `ods` a test engineer would (assumed, typical practice):
 | Direction | Item | Definition |
 |---|---|---|
 | In | `test.json`, time file (CSV, MAT, NPZ (Python only)), `geometry.csv`, `channels.csv`, `lines.csv` (optional) | `docs/data-format.md` |
-| In | Command options (`--df`, `--fmin`/`--fmax`, `--prominence`, `--min-coh`, transient `--t0`/`--t1`, `--hp`, `--lp`, `--svd-rank`, ...) or MATLAB name-value pairs | `docs/how-to-use.md` §6, §7 |
+| In | Command options (`--df`, `--fmin-hz`/`--fmax-hz`, `--prominence-db`, `--min-coh`, transient `--start-s`/`--end-s`, `--highpass-hz`, `--lowpass-hz`, `--svd-rank`, ...) or MATLAB name-value pairs | `docs/how-to-use.md` §6, §7 |
 | Out | Spectral: `ods_viewer.html`, `ods_peaks.csv`, `transmissibility.csv`, `coherence.csv`, `asd.csv`, `ods_results.npz` / `.mat` | `docs/how-to-use.md` §5 |
 | Out | Transient: `ods_transient_viewer.html`, `transient_events.csv`, `transient_time_histories.csv`, `transient_results.npz` / `.mat` | `docs/how-to-use.md` §7 |
 | Out | From the viewer: PNG images and animated GIFs | `docs/sqa.md` R19 |
