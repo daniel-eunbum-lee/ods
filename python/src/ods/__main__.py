@@ -27,7 +27,8 @@ class _StoreOption(argparse.Action):
     error instead, as for the Python keywords (``ods._compat.renamed_kwargs``).
     """
 
-    deprecated = False
+    # Not named `deprecated`: argparse 3.13+ sets an instance attribute of that name on every action.
+    is_old_spelling = False
 
     def __init__(self, option_strings: list[str], dest: str, pair: tuple[str, str], **kwargs: Any) -> None:
         super().__init__(option_strings, dest, **kwargs)
@@ -35,17 +36,17 @@ class _StoreOption(argparse.Action):
 
     def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
         given = namespace.__dict__.setdefault("_spelling_given", {})
-        if given.get(self.dest, self.deprecated) != self.deprecated:
+        if given.get(self.dest, self.is_old_spelling) != self.is_old_spelling:
             new, old = self.pair
             parser.error(f"give {new} or its deprecated old name {old}, not both")
-        given[self.dest] = self.deprecated
+        given[self.dest] = self.is_old_spelling
         setattr(namespace, self.dest, values)
 
 
 class _DeprecatedOption(_StoreOption):
     """The old spelling of a renamed option (issue #35): hidden from --help, warns on stderr, works through 0.7.x."""
 
-    deprecated = True
+    is_old_spelling = True
 
     def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
         new, old = self.pair
