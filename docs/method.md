@@ -156,6 +156,8 @@ a_f(t) = IFFT{ H · A }                                 acceleration view, test 
 x(t)   = IFFT{ H · A · g₀ / (−ω²) }                    displacement view, mm (as in §3)
 ```
 
+f_hp and f_lp are the high-pass and low-pass corners, `--highpass-hz` and `--lowpass-hz`.
+
 H is a real gain. No channel is delayed relative to another, which would skew the shape. It is defined directly on the FFT grid rather than designed as an IIR filter, so MATLAB and Octave reproduce it with `fft`/`ifft` alone.
 
 5. **Noise removal (SVD)**, on by default; see below.
