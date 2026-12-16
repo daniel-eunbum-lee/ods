@@ -121,18 +121,18 @@ H1 needs one physical signal for the phase, so one control, `control_reference` 
 ```
 T_p     = g_p · G_pxᵢ / G_pp                     H1 vs control p, per unit table accel (as for one control)
 γ²ᵢ     = |G_pxᵢ|² / (G_pp · G_xᵢxᵢ)              coherence with control p
-G_ctrl  = avg_j or max_j ( G_jj / g_j² )          combined control ASD, table units [units²/Hz]
-s(f)    = √( (G_pp / g_p²) / G_ctrl )             real, dimensionless; ≤ 1 for max; s = 1 for one control
+G_control = avg_j or max_j ( G_jj / g_j² )       combined control ASD, table units [units²/Hz]
+s(f)    = √( (G_pp / g_p²) / G_control )         real, dimensionless; ≤ 1 for max; s = 1 for one control
 Tᵢ      = s · T_pᵢ                                per unit of the controlled level
 T_relᵢ  = Tᵢ − s · (dᵢ·e)                         the table moves s per unit of controlled level
-T_el    = R T_rel                                 over the responses (every control is left out)
+T_elastic = R T_rel                              over the responses (every control is left out)
 ```
 
 Because s is one real number per bin, it leaves the phase, the coherence, the MPC and the shapes (up to scale) unchanged. It only changes what "per g" means. With max control and a control sitting on a fixture resonance, s dips well below 1 near that resonance: the controller notched the drive there, so the unit saw less table motion per g of controlled level. The phase reference's own relative motion is 0 by definition. Every other control shows how far its location moved away from the phase reference, which is a direct view of fixture non-uniformity.
 
 | | Controller "transmissibility" | ODS / modal software | This tool |
 |---|---|---|---|
-| Magnitude | √(Gₓₓ / G_ctrl), no phase | H1 against one chosen channel | H1, scaled to G_ctrl |
+| Magnitude | √(Gₓₓ / G_control), no phase | H1 against one chosen channel | H1, scaled to G_control |
 | Phase reference | none | one channel | control p |
 
 **Peaks are picked from T_p** (per unit table motion, before scaling). s(f) follows the control spectra, not the unit. Under max control a fixture resonance pulls s down, which can flatten a real mode on its flank: in the parity fixture at Δf = 2 Hz the scaled T loses the 224 Hz mode, which T_p and the single-control run both find.
@@ -145,7 +145,7 @@ Everything above assumes stationary data: Welch averaging smears a single event,
 
 **Steps.** Steps 1 to 4 are the same for every channel, and all linear:
 
-1. **Window** [t0, t1): it should hold the event with quiet time on both sides. Memory scales with the window.
+1. **Window** [`--start-s`, `--end-s`): it should hold the event with quiet time on both sides. Memory scales with the window.
 2. **Baseline.** Subtract each channel's mean over the first `--baseline-s` seconds (default 5 % of the window). Otherwise an accelerometer offset integrates into a parabola.
 3. **Taper and pad.** A raised-cosine taper over 2 % at each end, then zero padding to a power of two ≥ 2N. The circular FFT then neither steps at the ends nor wraps the response onto itself.
 4. **Zero-phase filter and integration** on the FFT grid:
@@ -155,6 +155,8 @@ H(f) = 1/√(1 + (f_hp/f)^8) · 1/√(1 + (f/f_lp)^8)      (4th-order Butterwort
 a_f(t) = IFFT{ H · A }                                 acceleration view, test units
 x(t)   = IFFT{ H · A · g₀ / (−ω²) }                    displacement view, mm (as in §3)
 ```
+
+f_hp and f_lp are the high-pass and low-pass corners, `--highpass-hz` and `--lowpass-hz`.
 
 H is a real gain. No channel is delayed relative to another, which would skew the shape. It is defined directly on the FFT grid rather than designed as an IIR filter, so MATLAB and Octave reproduce it with `fft`/`ifft` alone.
 
@@ -218,13 +220,13 @@ A rule of thumb is f_hp ≈ ¼ of the lowest mode of interest. Lower it for ampl
 **Validation** (`python/tests/test_transient.py`):
 
 - **SDOF benchmark.** fₙ = 100 Hz, ζ = 0.05, under an 11 ms, 20 g half-sine base pulse. The reference is an ODE solve (`scipy.integrate.solve_ivp`, rtol 10⁻¹⁰) that shares no code with the FFT path. That solve was itself checked against the closed-form undamped in-pulse response to 10⁻⁷.
-  - With hp = 0.1 Hz, the peak relative displacement (0.79 mm) is within 0.16 % and the whole history within 0.20 % of peak. On this 1 s record that corner is below the FFT bin spacing, so the case is effectively mean removal only. It checks the integration itself, on a response that has decayed inside the window.
-  - At hp = 1 Hz the peak is 0.71 % low: the high-pass at work.
-- **Synthetic box.** Without noise and with the same negligible high-pass (0.1 Hz on 1 s), the relative and elastic displacements match the modal truth within 0.24 % and 0.14 % of peak. With noise and hp = 10 Hz:
+  - With f_hp = 0.1 Hz, the peak relative displacement (0.79 mm) is within 0.16 % and the whole history within 0.20 % of peak. On this 1 s record that corner is below the FFT bin spacing, so the case is effectively mean removal only. It checks the integration itself, on a response that has decayed inside the window.
+  - At f_hp = 1 Hz the peak is 0.71 % low: the high-pass at work.
+- **Synthetic box.** Without noise and with the same negligible high-pass (0.1 Hz on 1 s), the relative and elastic displacements match the modal truth within 0.24 % and 0.14 % of peak. With noise and f_hp = 10 Hz:
   - the elastic shapes at the three largest events match with MAC ≥ 0.999
   - the largest event falls on the true peak instant, within one sample.
 - **Unit check.** 1 g at 50 Hz integrates to 99.36 µm, in antiphase with the acceleration.
-- **SVD noise removal.** With noise and hp = 2 Hz, the elastic shapes at the three largest events match with MAC ≥ 0.99 (≈ 0.78 without), and the rms error over the window is at least halved. Without noise, the result is within 0.2 % of the unprocessed one. One noise matrix cleans the absolute, relative and elastic views alike, and leaves the control channels, the table motion and rigid motion untouched.
+- **SVD noise removal.** With noise and f_hp = 2 Hz, the elastic shapes at the three largest events match with MAC ≥ 0.99 (≈ 0.78 without), and the rms error over the window is at least halved. Without noise, the result is within 0.2 % of the unprocessed one. One noise matrix cleans the absolute, relative and elastic views alike, and leaves the control channels, the table motion and rigid motion untouched.
 
 ## Validation
 

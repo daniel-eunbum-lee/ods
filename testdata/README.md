@@ -23,7 +23,7 @@ testdata/
 | `description` | What the case verifies, and where the golden values come from |
 | `input` | Test folder, relative to `testdata/` |
 | `pipeline` | Optional: `"transient"` runs the time-domain pipeline; absent means the spectral one |
-| `options` | Pipeline options. Spectral: `df` (Hz) and `band` (`[fmin, fmax]` Hz). Transient: `t0`, `t1` (s), `hp` (Hz), `n_events`, `min_spacing` (s) |
+| `options` | Pipeline options. Spectral: `df` (Hz) and `band` (`[fmin, fmax]` Hz). Transient: `t0`, `t1` (s), `hp` (Hz), `n_events`, `min_spacing` (s). These are the names from before 0.7; the runners pass them to `band_hz`, `start_s`, `end_s`, `highpass_hz` and `min_spacing_s` (MATLAB `bandHz`, ...) |
 | `expected` | Golden outputs (`.mat`, readable from both languages), relative to `testdata/` |
 | `checks` | List of `{quantity, rtol, atol, atol_fullscale}`; `quantity` is a variable name in the golden file |
 
@@ -48,6 +48,8 @@ returns a struct array.
    the names both runners expose (`T`, `coh`, `Gbb`, `Gxx`, `T_rel`, `T_el`, `disp`, `disp_el`, `rigid_R`,
    `Gctrl`, `ctrl_scale`, `nfft`, `n_avg`, `f`, `peak_index`, `peak_f`, `peak_mpc`, `peak_coh`; for transient cases
    `tr_t`, `tr_disp`, `tr_acc_el`, `tr_disp_el`, `tr_table_disp`, `tr_event_index` (1-based), `tr_event_t`); add it to both.
+   The golden files keep the quantity names from before 0.7 (`T_el`, `rigid_R`, `Gctrl`, ...), so they stay
+   byte-identical; each runner maps them to the renamed result fields (D-30 in `docs/se/decisions.md`).
 3. Run both suites. Do not loosen a tolerance to make a case pass without saying why in the PR.
 
 ## Regenerating the parity golden file

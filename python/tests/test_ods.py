@@ -300,7 +300,7 @@ def test_excitation_axis_invalid_raises(tmp_path, value):
 
 
 def test_negative_excitation_axis_end_to_end(synthetic_results):
-    """excitation_axis -Z with a +Z control gives g = -1: T, T_rel and T_el all flip sign."""
+    """excitation_axis -Z with a +Z control gives g = -1: T, T_rel and T_elastic all flip sign."""
     d, test, res, truth = synthetic_results
     neg = run(dataclasses.replace(test, excitation_axis=np.array([0.0, 0.0, -1.0])), df=1.25)
     np.testing.assert_allclose(neg.spectra.T, -res.spectra.T, rtol=1e-12, atol=1e-15)
