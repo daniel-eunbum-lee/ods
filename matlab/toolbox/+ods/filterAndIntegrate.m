@@ -24,18 +24,25 @@ function [acc, dispMm] = filterAndIntegrate(accel, fs, highpassHz, lowpassHz, un
     taperWeights = taper(nSamples);
     acc = zeros(size(accel));
     dispMm = zeros(size(accel));
-    chunk = 16;   % channels per FFT batch: bounds the padded work arrays
+    % Channels per FFT batch: bounds the padded complex work arrays (nfft x chunk, two-sided, so twice
+    % the size of Python's rfft ones: hence 8 here against Python's 16). See ods.transientMemoryBytes.
+    chunk = 8;
     for firstColumn = 1:chunk:size(accel, 2)
         chunkColumns = firstColumn:min(firstColumn + chunk - 1, size(accel, 2));
         block = accel(:, chunkColumns);
         if nBaseline > 0
             block = block - mean(block(1:nBaseline, :), 1);
         end
-        X = fft(block .* taperWeights, nfft) .* gainTwoSided;
-        a = real(ifft(X));
-        d = real(ifft(X .* accelToMmTwoSided));
-        acc(:, chunkColumns) = a(1:nSamples, :);
-        dispMm(:, chunkColumns) = d(1:nSamples, :);
+        X = fft(block .* taperWeights, nfft);
+        clear block
+        X = X .* gainTwoSided;
+        filtered = real(ifft(X));
+        acc(:, chunkColumns) = filtered(1:nSamples, :);
+        clear filtered
+        X = X .* accelToMmTwoSided;
+        filtered = real(ifft(X));
+        dispMm(:, chunkColumns) = filtered(1:nSamples, :);
+        clear filtered X
     end
 end
 

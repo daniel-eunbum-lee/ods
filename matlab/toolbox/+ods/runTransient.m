@@ -84,7 +84,7 @@ function res = runTransient(test, opts)
         error('ods:runTransient', 'Window holds %d samples; at least 64 are needed', nSamples);
     end
     nch = size(test.data, 2);
-    needBytes = 13 * nSamples * nch * 8;  % peak use: the six results, the raw copies for the viewer, and the unchunked copies made on the way
+    needBytes = ods.transientMemoryBytes(nSamples, nch);   % refuse before allocating anything
     maxBytes = 8 * 2^30;      % the same limit as Python (ods.io.MAX_TIME_DATA_BYTES)
     if needBytes > maxBytes
         error('ods:runTransient', ['Window would need %.3g GiB of memory, above the %.3g GiB limit; ' ...
@@ -139,47 +139,92 @@ function res = runTransient(test, opts)
     res.acc = acc;
     res.dispMm = dispMm;
     res.minSpacingS = minSpacingS;
+    % Memory: the big N x nch arrays live in locals until res takes them, and the views are changed
+    % in place, column or row block at a time (as Python), so the peak stays within the estimate of
+    % ods.transientMemoryBytes. A matrix expression such as acc - tableAcc * tableProjection, or a
+    % subfunction changing an array its caller still holds, would allocate further N x nch copies.
     if ~hasControl
         res.accRel = []; res.dispRelMm = []; res.accElastic = []; res.dispElasticMm = [];
         res.tableAcc = []; res.tableDispMm = []; res.rigidProjector = [];
-        res = applySvdCleaning(res, acc, eye(numel(resp)), resp, dispMm, res.t, nEvents, minSpacingSamples, doSvd, svdRank, ...
-            {'acc', 'dispMm'});
-        res.eventView = 'absolute';
-        res = ods.withOldFields(res, oldFields);
-        return
+        [lwMsg, lwId] = lastwarn();   % see svdNoiseAndEvents
+        [res, warnId] = svdNoiseAndEvents(res, acc, eye(numel(resp)), resp, dispMm, res.t, nEvents, minSpacingSamples, doSvd, svdRank);
+        views = {'acc', 'dispMm'};
+        eventView = 'absolute';
+    else
+        % Table acceleration along e: each control reads g_c = d_c . e of it, so divide by g_c and
+        % average. (The controller's "max" scheme combines spectra; in time an average is the estimate.)
+        res.tableAcc = mean(acc(:, test.controls) ./ gains(:)', 2);
+        res.tableDispMm = mean(dispMm(:, test.controls) ./ gains(:)', 2);
+        tableProjection = (test.channelDirs * test.excitationAxis(:))';   % 1 x nch, d . e
+        accRel = acc;
+        dispRelMm = dispMm;
+        for c = find(tableProjection ~= 0)
+            accRel(:, c) = accRel(:, c) - tableProjection(c) * res.tableAcc;
+            dispRelMm(:, c) = dispRelMm(:, c) - tableProjection(c) * res.tableDispMm;
+        end
+        [~, loc] = ismember(test.channelNodes(resp), test.nodeIds);
+        R = ods.rigidBodyProjector(test.nodeXyz(loc, :), test.channelDirs(resp, :));
+        accElastic = zeros(size(acc));
+        dispElasticMm = zeros(size(dispMm));
+        accElastic(:, resp) = accRel(:, resp) * R.';
+        dispElasticMm(:, resp) = dispRelMm(:, resp) * R.';
+        res.accRel = accRel; res.dispRelMm = dispRelMm;
+        res.accElastic = accElastic; res.dispElasticMm = dispElasticMm;
+        res.rigidProjector = R;
+        % The subspace comes from the elastic acceleration (broadband sensor noise spreads over every
+        % direction there); R - P removes the same part from the absolute, relative and elastic views.
+        [lwMsg, lwId] = lastwarn();
+        [res, warnId] = svdNoiseAndEvents(res, accElastic, R, resp, dispElasticMm, res.t, nEvents, minSpacingSamples, doSvd, svdRank);
+        views = {'acc', 'dispMm', 'accRel', 'dispRelMm', 'accElastic', 'dispElasticMm'};
+        eventView = 'elastic';
     end
-    % Table acceleration along e: each control reads g_c = d_c . e of it, so divide by g_c and
-    % average. (The controller's "max" scheme combines spectra; in time an average is the estimate.)
-    res.tableAcc = mean(acc(:, test.controls) ./ gains(:)', 2);
-    res.tableDispMm = mean(dispMm(:, test.controls) ./ gains(:)', 2);
-    tableProjection = (test.channelDirs * test.excitationAxis(:))';   % 1 x nch, d . e
-    res.accRel = acc - res.tableAcc * tableProjection;
-    res.dispRelMm = dispMm - res.tableDispMm * tableProjection;
-    [~, loc] = ismember(test.channelNodes(resp), test.nodeIds);
-    R = ods.rigidBodyProjector(test.nodeXyz(loc, :), test.channelDirs(resp, :));
-    res.accElastic = zeros(size(acc));
-    res.dispElasticMm = zeros(size(dispMm));
-    res.accElastic(:, resp) = res.accRel(:, resp) * R.';
-    res.dispElasticMm(:, resp) = res.dispRelMm(:, resp) * R.';
-    res.rigidProjector = R;
-    % The subspace comes from the elastic acceleration (broadband sensor noise spreads over every
-    % direction there); R - P removes the same part from the absolute, relative and elastic views.
-    res = applySvdCleaning(res, res.accElastic, R, resp, res.dispElasticMm, res.t, nEvents, minSpacingSamples, doSvd, svdRank, ...
-        {'acc', 'dispMm', 'accRel', 'dispRelMm', 'accElastic', 'dispElasticMm'});
-    res.eventView = 'elastic';
+    clear acc dispMm accRel dispRelMm accElastic dispElasticMm   % res alone holds the views now
+    if doSvd
+        res.accRaw = res.acc;          % shared until the cleaning below writes to acc and dispMm
+        res.dispRawMm = res.dispMm;
+        rowChunk = 4096;               % samples per block, as Python's _ROW_CHUNK: bounds the temporaries
+        noiseFull = zeros(nch);
+        noiseFull(resp, resp) = res.svdNoise;
+        for k = 1:numel(views)
+            viewArray = res.(views{k});
+            res.(views{k}) = [];       % so that viewArray is changed in place
+            for firstRow = 1:rowChunk:nSamples
+                blockRows = firstRow:min(firstRow + rowChunk - 1, nSamples);
+                viewArray(blockRows, :) = viewArray(blockRows, :) - viewArray(blockRows, :) * noiseFull;
+            end
+            res.(views{k}) = viewArray;
+        end
+        clear viewArray
+        res.events = res.eventsSvd;
+    else
+        res.accRaw = [];
+        res.dispRawMm = [];
+        res.events = res.eventsRaw;
+    end
+    lastwarn(lwMsg, lwId);
+    switch warnId
+        case 'noStructure'
+            warning('ods:runTransient:noStructure', ['No channel direction stands above the noise level, so the SVD ' ...
+                'leaves the data unchanged; check the window holds the event, or set svdRank']);
+        case 'fewDirections'
+            warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
+                'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], ...
+                res.svdNDirections);
+    end
+    res.eventView = eventView;
     res = ods.withOldFields(res, oldFields);
 end
 
-function res = applySvdCleaning(res, x, viewProjector, resp, dispEventView, t, nEvents, minSpacingSamples, doSvd, svdRank, fields)
-    % More than Python's _apply_svd_cleaning: this also does _svd_noise_matrix and _events_raw_and_clean.
-    % Noise matrix viewProjector - P (viewProjector: R with a control, I without), events with and without the
-    % cleaning, and (doSvd) the cleaning itself, in every view named in fields.
-    % None of this issues warnings except the two below, but on Octave 11 something in it appears
-    % to record an unprinted warning in lastwarn (not reproducible on Octave 7.3), which would hide
-    % the caller's last warning (e.g. the short-window one). So lastwarn is restored before this
-    % function's own warnings are issued, at its end.
-    [lwMsg, lwId] = lastwarn();
+function [res, warnId] = svdNoiseAndEvents(res, x, viewProjector, resp, dispEventView, t, nEvents, minSpacingSamples, doSvd, svdRank)
+    % Python's _svd_noise_matrix and _events_raw_and_clean: the noise matrix viewProjector - P
+    % (viewProjector: R with a control, I without) and the events with and without the cleaning.
+    % The caller applies the cleaning itself, in place, and issues the warning warnId ('' for none).
+    % None of this nor the cleaning issues warnings, but on Octave 11 something in them appears to
+    % record an unprinted warning in lastwarn (not reproducible on Octave 7.3), which would hide the
+    % caller's last warning (e.g. the short-window one). So the caller saves lastwarn before this
+    % function and restores it after the cleaning, before issuing warnId.
     [P, singularValues, nDirections, rankUsed, rankAuto] = ods.svdProjector(x, svdRank, resp);
+    clear x
     warnId = '';
     if isempty(svdRank) && nDirections > 0 && rankUsed == 0
         % Nothing stands above the noise: P = 0 would wipe out all the elastic motion and leave
@@ -198,32 +243,16 @@ function res = applySvdCleaning(res, x, viewProjector, resp, dispEventView, t, n
     res.svdSingularValues = singularValues;
     res.svdNoise = N;
     res.eventsRaw = pickEvents(dispEventView, resp, t, nEvents, minSpacingSamples);
+    rowChunk = 4096;
+    noiseFull = zeros(size(dispEventView, 2));
+    noiseFull(resp, resp) = N;
     clean = dispEventView;
-    clean(:, resp) = dispEventView(:, resp) - dispEventView(:, resp) * N;
+    clear dispEventView                % clean is then the only extra copy
+    for firstRow = 1:rowChunk:size(clean, 1)
+        blockRows = firstRow:min(firstRow + rowChunk - 1, size(clean, 1));
+        clean(blockRows, :) = clean(blockRows, :) - clean(blockRows, :) * noiseFull;
+    end
     res.eventsSvd = pickEvents(clean, resp, t, nEvents, minSpacingSamples);
-    if doSvd
-        res.accRaw = res.acc;
-        res.dispRawMm = res.dispMm;
-        for k = 1:numel(fields)
-            viewArray = res.(fields{k});
-            viewArray(:, resp) = viewArray(:, resp) - viewArray(:, resp) * N;
-            res.(fields{k}) = viewArray;
-        end
-        res.events = res.eventsSvd;
-    else
-        res.accRaw = [];
-        res.dispRawMm = [];
-        res.events = res.eventsRaw;
-    end
-    lastwarn(lwMsg, lwId);
-    switch warnId
-        case 'noStructure'
-            warning('ods:runTransient:noStructure', ['No channel direction stands above the noise level, so the SVD ' ...
-                'leaves the data unchanged; check the window holds the event, or set svdRank']);
-        case 'fewDirections'
-            warning('ods:runTransient:fewDirections', ['Only %d independent channel directions: the automatic SVD ' ...
-                'rank needs most of them to hold noise only and may be unreliable; set svdRank or turn the SVD off'], nDirections);
-    end
 end
 
 function ev = pickEvents(dispEventView, resp, t, nEvents, minSpacingSamples)
