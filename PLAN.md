@@ -136,10 +136,9 @@ Step (inventory §6 PR) — scope — status:
        `matlab/README.md`, examples); DSR-MNT-10 evidence; CHANGELOG entry.
 11. Step 9 (PR 9) — documentation sweep (repository search finds old names only in `CHANGELOG.md`
     and the compatibility code, DSR-MNT-05), CHANGELOG old → new map, `requirements.md` status,
-    demo pages and figure checked, version 0.7.0 — in review, #54. Shorthand from the step 8 review reworded
+    demo pages and figure checked, version 0.7.0 — merged, #54; released as v0.7.0 on 2026-12-16. Shorthand from the step 8 review reworded
     (`method.md` uses f_hp, G_control, T_elastic; DSR-TRN-04, -14, -17, DSR-PROV-02); `2/hp` and the printed `u_rel`
     heading kept as notation. Demo pages and figure were current (`test_demo_viewers.py`, `test_doc_figures.py`).
-    Then: tag `v0.7.0` after merge, with the maintainer's approval.
 
 After #35: issue #33 (MIMO combined output), issues #41 to #43, work on D-04, D-05, D-10, D-34.
 Removing the old names is a 0.8.0 change.

@@ -66,7 +66,7 @@ outside the boundary: `ods` starts from recorded, exported time histories.
 
 ### Lifecycle stage
 
-Existing system being formalized, in development at 0.x (0.6.0 released 2026-12-04). The code,
+Existing system being formalized, in development at 0.x (0.7.0 released 2026-12-16). The code,
 tests, CI evidence and change control already exist (`docs/sqa.md`); the needs side does not.
 
 ### Rigor level: Light, plus a verification matrix and a decision log
