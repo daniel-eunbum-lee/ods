@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Issue #42: Python's `ods.synth.simulate` takes `seed` before `noise_asd`, in the same order as MATLAB's `ods.synthSimulate` (`model, axis, fs, duration, seed, noise`), so a call ported positionally from one language to the other no longer uses the seed as the noise level. `simulate` is internal (D-23) and every caller in the repository passes `seed` by keyword, so none changes; a script that passed `noise_asd` and `seed` by position must swap them or name them. MATLAB is unchanged. A new test reads the MATLAB signature and checks that Python's matches it.
+
 ## 0.7.1
 
 - Issue #41: `ods transient` and `ods.runTransient` estimate a window's peak memory with one formula, `transient_memory_bytes` / `ods.transientMemoryBytes`, so a window near the 8 GiB limit is accepted or refused alike in both languages (they used 12x and 13x the window before). The estimate now counts the padded FFT work arrays, which dominate with few channels: with fewer than 16 to 32 channels (depending on how far the window length is from a power of two) a window can be refused that was accepted before, because it really needs that memory (2 channels: up to 36x the window). With more channels it is 12x, as Python's was; for MATLAB that is lower than its 13x, so slightly longer windows are accepted there. MATLAB's estimate of 13x was too low: run on GNU Octave, its peak reached 15x with many channels and 30x with few. MATLAB now works on the views column by column and in row blocks, in place, as Python does, and processes 8 channels per FFT batch (Python 16), so its peak is about Python's; Python also multiplies its FFT arrays in place. Results are unchanged: bit-identical in Python, and in MATLAB on GNU Octave; on MATLAB itself, whose matrix library may order sums by block size, at most at rounding level. New tests check the estimate at the limit with the same values in both suites, and Python's measured peak against it.

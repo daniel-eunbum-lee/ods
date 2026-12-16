@@ -220,7 +220,7 @@ so that the baseline IDs stay stable, and their children separate the clauses.
 | ID | Requirement | Parent need(s) | Method | Status | Detailed requirements |
 |---|---|---|---|---|---|
 | SYS-29 | `ods` shall be provided for Python and MATLAB, and each shall be tested on its target platform by checks required before a change reaches `main` | N-10 (D-06, D-17) | T, I | Verified | DSR-PLAT-01, DSR-PLAT-02, DSR-PLAT-03, DSR-PLAT-04 |
-| SYS-30 | The Python and MATLAB implementations shall give the same results within stated tolerances and offer the same behaviour, except where a difference is documented | N-10 | T, I | Implemented, unverified | DSR-PLAT-05, DSR-PLAT-06, DSR-PLAT-07, DSR-DOC-06 |
+| SYS-30 | The Python and MATLAB implementations shall give the same results within stated tolerances and offer the same behaviour, except where a difference is documented | N-10 | T, I | Implemented, unverified | DSR-PLAT-05, DSR-PLAT-06, DSR-PLAT-07, DSR-PLAT-08, DSR-DOC-06 |
 
 ### 2.15 Provenance of results (PROV)
 
@@ -464,6 +464,7 @@ all reach Verified.
 | DSR-PLAT-05 | SYS-30 | Python and MATLAB shall give the same results on every shared case in `testdata/cases/`, within each case's stated tolerance | MOE-3; detects drift between the two | T | `test_shared_case`, `test_cases_are_present`, `test_case_specs_are_well_formed`; `testSharedCases` | Verified | R9 |
 | DSR-PLAT-06 | SYS-30 | Files that must exist twice (the MATLAB copies of the two viewer templates, the Python copy of the licence) shall stay identical to their source | Toolbox self-contained; Python build cannot reach the repo root | T | `test_matlab_viewer_template_matches_python`, `test_matlab_transient_viewer_template_matches_python`, `test_python_license_copy_matches_root` | Verified | R11 |
 | DSR-PLAT-07 *(new)* | SYS-30 | *(Per change)* A behaviour change made in one implementation shall be made in the other in the same release, or the gap recorded in `CHANGELOG.md` | `CLAUDE.md` cross-language rule | I | Review against `CLAUDE.md` | Implemented, unverified | — |
+| DSR-PLAT-08 *(new)* | SYS-30 | The synthetic-run generator shall take the same positional arguments in the same order in Python (`synth.simulate`) and MATLAB (`ods.synthSimulate`): model, axis, sample rate, duration, seed, noise level | A call ported positionally from one language to the other would otherwise use the seed as the noise level, or the reverse, with no error (#42) | T | `test_simulate_takes_its_arguments_in_matlab_order` | Verified | — |
 
 ### 3.15 Provenance of results (PROV)
 
@@ -518,11 +519,11 @@ whether the existing code complies.
 
 ## 4. Gap report
 
-Counts: 41 system requirements, 149 detailed requirements.
+Counts: 41 system requirements, 150 detailed requirements.
 
 | Status | SYS | DSR |
 |---|---:|---:|
-| Verified | 15 | 85 |
+| Verified | 15 | 86 |
 | Verified (Py) | 10 | 28 |
 | Verified (Py), MATLAB gap | 1 | 8 |
 | Partly verified | 5 | 8 |
@@ -565,7 +566,7 @@ These are outside it and accepted as known gaps (`docs/sqa.md` R12, §6):
 
 ### 4.3 Tests that trace to no requirement
 
-Every test function in `python/tests/test_*.py` (212 functions) and every test in
+Every test function in `python/tests/test_*.py` (213 functions) and every test in
 `matlab/tests/run_tests.m` (29) is named in section 3. In the R1–R19 table of `docs/sqa.md` §4 all
 Python tests were traced (some through their file name only), but **16 of the 26 MATLAB tests that
 existed then were not named**: `testSdofH1`, `testSpectraErrors`, `testRelativeTransmissibility`,
