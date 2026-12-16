@@ -120,7 +120,7 @@ Step (inventory §6 PR) — scope — status:
    `export_results`; old names warn (`DeprecationWarning`) — merged, #51.
 9. Step 7 (PR 7) — MATLAB public names: options, result-struct fields (old copies kept),
    `filterAndIntegrate`; old names warn (`ods:deprecated:<old>`) — merged, #52.
-10. Step 8 (PR 8) — command line and NPZ/MAT keys — in review (PR to follow):
+10. Step 8 (PR 8) — command line and NPZ/MAT keys — merged, #53:
     1. CLI options (inventory §2, S-01 to S-09): `--hp` → `--highpass-hz`, `--lp` → `--lowpass-hz`,
        `--baseline` → `--baseline-s`, `--min-spacing` → `--min-spacing-s`, `--t0`/`--t1` →
        `--start-s`/`--end-s`, `--prominence` → `--prominence-db`, `--fmin`/`--fmax` →
