@@ -16,6 +16,7 @@ function varargout = run_tests(mode)
         @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, @testTransientSvd, ...
+        @testTransientMemoryEstimate, ...
         @testSharedCases, @testEndToEndSynthetic, @testPublicNames, @testDeprecatedNames};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
     if nargin > 0
@@ -627,6 +628,22 @@ end
 function test = shockTest()
     here = fileparts(mfilename('fullpath'));
     test = ods.loadTest(fullfile(here, '..', '..', 'testdata', 'data', 'parity-shock'));
+end
+
+function testTransientMemoryEstimate()
+    % The same values as Python's test_window_memory_estimate_matches_matlab_at_the_limit, so both
+    % languages accept the same windows (issue #41).
+    limit = 8 * 2^30;
+    check(ods.transientMemoryBytes(1000, 3) == 489216, 'small window: the filtering stage dominates');
+    check(ods.transientMemoryBytes(100000, 64) == 614400000, '12 N x nch double arrays');
+    check(ods.transientMemoryBytes(1398101, 64) <= limit && ods.transientMemoryBytes(1398102, 64) > limit, ...
+        '64 channels: the limit falls between 1398101 and 1398102 samples');
+    check(ods.transientMemoryBytes(2^24, 2) <= limit && ods.transientMemoryBytes(2^24 + 1, 2) > limit, ...
+        'two channels: the FFT padding doubles one sample past 2^24');
+    check(ods.transientMemoryBytes(int32(1398102), int32(64)) == ods.transientMemoryBytes(1398102, 64), ...
+        'integer-class sizes give the same estimate (no int32 saturation)');
+    checkFails(@() ods.transientMemoryBytes(0, 3), 'ods:transientMemoryBytes');
+    checkFails(@() ods.transientMemoryBytes(1000, 2.5), 'ods:transientMemoryBytes');
 end
 
 function testTransientViews()

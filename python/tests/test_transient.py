@@ -40,6 +40,7 @@ from ods.transient import (
     filter_and_integrate,
     run_transient,
     taper,
+    transient_memory_bytes,
 )
 from ods.viewer import build_transient_viewer
 
@@ -401,6 +402,64 @@ def test_too_large_a_window_is_refused_before_allocating(shock, monkeypatch):
     monkeypatch.setattr(transient, "MAX_TIME_DATA_BYTES", 1000)
     with pytest.raises(ValueError, match="choose a shorter window"):
         run_transient(load_test(shock[0]))
+
+
+def test_window_memory_estimate_matches_matlab_at_the_limit():
+    """The same values as MATLAB's testTransientMemoryEstimate, so both accept the same windows (#41)."""
+    limit = 8 * 2**30
+    assert transient_memory_bytes(1000, 3) == 489216  # small window: the filtering stage dominates
+    assert transient_memory_bytes(100000, 64) == 614400000  # 12 (N, nch) float64 arrays
+    assert transient_memory_bytes(1398101, 64) <= limit < transient_memory_bytes(1398102, 64)
+    # Two channels: the FFT padding doubles from 2^25 to 2^26 points one sample past 2^24.
+    assert transient_memory_bytes(2**24, 2) <= limit < transient_memory_bytes(2**24 + 1, 2)
+    for bad in ((0, 3), (1000, 2.5), (-5, 3), (True, 3)):
+        with pytest.raises(ValueError, match="positive integer"):
+            transient_memory_bytes(*bad)
+
+
+def test_run_transient_uses_the_memory_estimate(shock, monkeypatch):
+    test = load_test(shock[0])
+    need = transient_memory_bytes(*test.data.shape)
+    monkeypatch.setattr(transient, "MAX_TIME_DATA_BYTES", need)
+    run_transient(test)  # exactly at the limit: accepted
+    monkeypatch.setattr(transient, "MAX_TIME_DATA_BYTES", need - 1)
+    with pytest.raises(ValueError, match="choose a shorter window"):
+        run_transient(test)
+
+
+def _channel_subset(test, n_responses: int, field: bool):
+    """The test with its first control and first n_responses responses; field: without the control role."""
+    cols = np.concatenate([test.controls[:1], test.responses[:n_responses]])
+    sub = dataclasses.replace(test, data=np.ascontiguousarray(test.data[:, cols]), channel_names=[test.channel_names[c] for c in cols],
+                              channel_nodes=test.channel_nodes[cols], channel_dirs=test.channel_dirs[cols], control=0, controls=np.array([0]))
+    if field:
+        sub = dataclasses.replace(sub, control=None, controls=None, excitation_axis=None, reference=0)
+    return sub
+
+
+@pytest.mark.parametrize("field", [False, True], ids=["control", "field"])
+@pytest.mark.parametrize("n_responses", [1, 27])
+@pytest.mark.parametrize("n_samples", [4096, 4097], ids=["nfft=2N", "nfft=4N"])
+def test_run_transient_peak_memory_is_within_the_estimate(shock, field, n_responses, n_samples):
+    """Peak of the array allocations tracemalloc sees (numpy reports its arrays to it; FFT and BLAS scratch
+    space is not counted) <= transient_memory_bytes. The estimate itself was fitted to peak RSS too."""
+    import tracemalloc
+
+    test = _channel_subset(load_test(shock[0]), n_responses, field)
+    fs = test.fs
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = run_transient(test, start_s=0.0, end_s=n_samples / fs, highpass_hz=10.0)
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    assert res.t.size == n_samples
+    need = transient_memory_bytes(n_samples, test.data.shape[1])
+    record_window = n_samples * test.data.shape[1] * 8
+    assert peak <= need, f"peak {peak / record_window:.1f} x the window, estimate {need / record_window:.1f} x"
 
 
 # ---------- export ----------

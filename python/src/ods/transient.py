@@ -150,6 +150,50 @@ def taper(n: int, fraction: float = TAPER_FRACTION) -> np.ndarray:
     return weights
 
 
+def transient_memory_bytes(n_samples: int, n_channels: int) -> int:
+    """Estimated peak memory of ``run_transient`` for a window of ``n_samples`` x ``n_channels``, bytes.
+
+    Parameters
+    ----------
+    n_samples, n_channels : int
+        Window size: samples and channels (all of them, controls included), each >= 1.
+
+    Returns
+    -------
+    int
+        Bytes; ``run_transient`` refuses the window when this exceeds ``ods.io.MAX_TIME_DATA_BYTES``.
+
+    Raises
+    ------
+    ValueError
+        If either size is not a positive integer.
+
+    Notes
+    -----
+    The larger of two stages. After filtering: twelve (N, nch) float64 arrays (the six views, the
+    two raw copies kept for the viewer, and the copies and products made on the way). During
+    filtering: four of them plus the padded FFT work arrays of one channel batch, taken as 64 bytes
+    per padded point for each of up to 8 channels. MATLAB's ``ods.transientMemoryBytes`` is the same
+    formula, so both languages accept the same windows (issue #41).
+
+    The coefficients are empirical. They cover, with at least 15 % margin, the peak measured in
+    Python (tracemalloc and peak RSS) and in the MATLAB code run on GNU Octave (peak RSS), from 2 to
+    109 channels, with the padding at its smallest (nfft = 2N) and largest (nfft ~ 4N). Real MATLAB
+    was not measured. No side effects.
+
+    Examples
+    --------
+    >>> transient_memory_bytes(100000, 64)  # 12 x 100000 x 64 x 8
+    614400000
+    """
+    for name, value in (("n_samples", n_samples), ("n_channels", n_channels)):
+        if not (isinstance(value, (int, np.integer)) and not isinstance(value, bool) and value >= 1):
+            raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    nfft = int(2 ** np.ceil(np.log2(2 * n_samples)))  # as in filter_and_integrate
+    window_bytes = int(n_samples) * int(n_channels) * 8
+    return max(12 * window_bytes, 4 * window_bytes + 64 * nfft * min(int(n_channels), 8))
+
+
 def filter_and_integrate(
     accel: np.ndarray, fs: float, highpass_hz: float, lowpass_hz: float | None = None, units: str = "g", n_baseline: int = 0
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -173,9 +217,11 @@ def filter_and_integrate(
         block = accel[:, first_column : first_column + _CHANNEL_CHUNK]
         if n_baseline > 0:
             block = block - block[:n_baseline].mean(axis=0)
-        X = np.fft.rfft(block * taper_weights, n=nfft, axis=0) * H[:, None]
+        X = np.fft.rfft(block * taper_weights, n=nfft, axis=0)
+        X *= H[:, None]  # in place, here and below: each product would be another (nfft/2, chunk) complex array
         acc[:, first_column : first_column + _CHANNEL_CHUNK] = np.fft.irfft(X, n=nfft, axis=0)[:n_samples]
-        disp[:, first_column : first_column + _CHANNEL_CHUNK] = np.fft.irfft(X * accel_to_mm[:, None], n=nfft, axis=0)[:n_samples]
+        X *= accel_to_mm[:, None]
+        disp[:, first_column : first_column + _CHANNEL_CHUNK] = np.fft.irfft(X, n=nfft, axis=0)[:n_samples]
     return acc, disp
 
 
@@ -327,10 +373,7 @@ def run_transient(
         raise ValueError(f"svd_rank must be a positive integer or None (automatic), got {svd_rank!r}")
     start_sample, end_sample = _window_indices(test.data.shape[0], fs, start_s, end_s)
     n_samples, nch = end_sample - start_sample, test.data.shape[1]
-    # Peak use is about twelve (N, nch) float64 arrays: the six results, the float64 copy of the
-    # window, the copies made for the elastic product (or the one for the events with the SVD
-    # cleaning), and the two raw absolute copies kept for the viewer. Refuse before allocating any.
-    need_bytes = 12 * n_samples * nch * 8
+    need_bytes = transient_memory_bytes(n_samples, nch)  # refuse before allocating anything
     if need_bytes > MAX_TIME_DATA_BYTES:
         raise ValueError(
             f"Window would need {need_bytes / 2**30:.3g} GiB of memory, above the {MAX_TIME_DATA_BYTES / 2**30:.3g} GiB "
