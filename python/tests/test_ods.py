@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -146,6 +149,17 @@ def test_box_model_is_well_posed():
     assert np.allclose(m.K, m.K.T)
     assert np.linalg.eigvalsh(m.K).min() > 0  # isolators ground every rigid-body DOF
     assert m.M.trace() / 3 == pytest.approx(3.8)
+
+
+def test_simulate_takes_its_arguments_in_matlab_order():
+    """Python's simulate and MATLAB's synthSimulate take the same positional arguments in the same order (#42)."""
+    line = (Path(__file__).resolve().parents[2] / "matlab" / "toolbox" / "+ods" / "synthSimulate.m").read_text().splitlines()[0]
+    signature = re.fullmatch(r"function sim = synthSimulate\((.*)\)", line.strip())
+    assert signature, f"unexpected MATLAB signature line: {line!r}"
+    matlab_args = re.split(r"\s*,\s*", signature.group(1))
+    snake = [re.sub(r"(?<=[a-z])([A-Z])", lambda m: "_" + m.group(1).lower(), a) for a in matlab_args]
+    assert snake == ["model", "axis_name", "fs", "duration_s", "seed", "noise_asd"]
+    assert list(inspect.signature(simulate).parameters) == snake
 
 
 # ---------------------------------------------------------------- end to end

@@ -140,6 +140,7 @@ Step (inventory §6 PR) — scope — status:
     (`method.md` uses f_hp, G_control, T_elastic; DSR-TRN-04, -14, -17, DSR-PROV-02); `2/hp` and the printed `u_rel`
     heading kept as notation. Demo pages and figure were current (`test_demo_viewers.py`, `test_doc_figures.py`).
 
-After #35: issue #33 (MIMO combined output), issues #42 and #43, work on D-04, D-05, D-10, D-34. Issue #41 (one peak-memory
-estimate in both languages) merged, #56; released as v0.7.1 on 2026-12-16.
+After #35: issue #33 (MIMO combined output), issue #43, work on D-04, D-05, D-10, D-34. Issue #41 (one peak-memory
+estimate in both languages) merged, #56; released as v0.7.1 on 2026-12-16. Issue #42 (`simulate` takes seed before noise,
+as MATLAB does) in progress.
 Removing the old names is a 0.8.0 change.
