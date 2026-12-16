@@ -187,7 +187,7 @@ Displacements are **per unit of table acceleration**, e.g. mm per g (field data:
 uv run ods run --help
 ```
 
-Options were renamed in 0.7 to carry their unit (`--fmax` → `--fmax-hz`, `--hp` → `--highpass-hz`, ...; the full list is in [CHANGELOG.md](../CHANGELOG.md)). The old spellings still work through 0.7.x, with a warning naming the new one, and go in 0.8.0. Spell options in full: some abbreviations are now ambiguous with the new names and are refused, such as `--prom` and `--s` (which meant `--svd-rank`).
+Options were renamed in 0.7 to carry their unit (`--fmax` → `--fmax-hz`, `--hp` → `--highpass-hz`, ...; the full list is in [CHANGELOG.md](../CHANGELOG.md)). The old spellings still work through 0.7.x, with a warning naming the new one, and go in 0.8.0. Spell options in full: some abbreviations are now ambiguous with the new names and are refused, such as `--prom` and `ods transient --s` (which meant `--svd-rank`).
 
 | Option | Default | Use it when |
 |---|---|---|
