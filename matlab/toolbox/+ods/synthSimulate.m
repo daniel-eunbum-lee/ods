@@ -1,6 +1,6 @@
-function sim = synthSimulate(model, axisName, fs, duration, seed, noiseAsd)
+function sim = synthSimulate(model, axisName, fs, durationS, seed, noiseAsd)
 %SYNTHSIMULATE Simulate one base-driven random run of the synthetic model.
-%   sim = ods.synthSimulate(model, 'Z', 5120, 60, 1)
+%   sim = ods.synthSimulate(model, 'Z', 5120, 60, 1)   % axis, fs (Hz), durationS (s), seed
 %   Relative-coordinate EOM  M z'' + C z' + K z = -M r a_b  with modal damping gives the
 %   absolute-acceleration transmissibility of every DOF
 %       T(w) = r + w^2 * sum_n phi_n (phi_n' M r) / (w_n^2 - w^2 + 2j zeta_n w_n w).
@@ -14,14 +14,14 @@ function sim = synthSimulate(model, axisName, fs, duration, seed, noiseAsd)
 %   direction, role), modes (fn, zeta, phi, participation), grmsInput.
     if nargin < 2 || isempty(axisName), axisName = 'Z'; end
     if nargin < 3 || isempty(fs), fs = 5120; end
-    if nargin < 4 || isempty(duration), duration = 60; end
+    if nargin < 4 || isempty(durationS), durationS = 60; end
     if nargin < 5 || isempty(seed), seed = 1; end
     if nargin < 6 || isempty(noiseAsd), noiseAsd = 1e-6; end
     seedRng(seed);
 
     axisVec = double('XYZ' == upper(axisName));
     nNodes = numel(model.nodeIds);
-    N = round(fs * duration);
+    N = round(fs * durationS);
     N = N + mod(N, 2);
     f = (0:N / 2)' * fs / N;
 

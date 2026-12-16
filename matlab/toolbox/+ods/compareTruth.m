@@ -52,12 +52,12 @@ function tbl = compareTruth(res, truthPath)
         peak = res.peaks(i);
         [~, j] = min(abs(fn - peak.f));
         phi = truth.phi(rows, j) .* signs;
-        binIndex = peak.index;
+        binIndex = peak.binIndex;
         if hasControl
-            row = [peak.f, fn(j), ods.mac(res.sp.T(binIndex, resp), phi), ods.mac(res.disp(binIndex, resp), phi), ...
-                ods.mac(res.dispEl(binIndex, resp), res.rigidR * phi), peak.mpc, peak.coh];
+            row = [peak.f, fn(j), ods.mac(res.spectra.T(binIndex, resp), phi), ods.mac(res.dispMmPerUnit(binIndex, resp), phi), ...
+                ods.mac(res.dispElasticMmPerUnit(binIndex, resp), res.rigidProjector * phi), peak.mpc, peak.cohWeighted];
         else   % field data: absolute view only; the rel / el columns are NaN
-            row = [peak.f, fn(j), ods.mac(res.sp.T(binIndex, resp), phi), NaN, NaN, peak.mpc, peak.coh];
+            row = [peak.f, fn(j), ods.mac(res.spectra.T(binIndex, resp), phi), NaN, NaN, peak.mpc, peak.cohWeighted];
         end
         tbl(i, :) = row;
         fprintf('%9.2f %9.2f %+7.2f %8.3f %8.3f %7.3f %8.3f %7.3f\n', row(1), row(2), row(1) - row(2), row(3:end));

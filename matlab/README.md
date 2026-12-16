@@ -41,21 +41,23 @@ Options for `ods.process` / `ods.runPipeline` (all optional):
 | Field | Default | Meaning |
 |---|---|---|
 | `df` | 0.625 | Target frequency resolution, Hz |
-| `band` | `[20 2000]` | Peak-search band, Hz |
+| `bandHz` | `[20 2000]` | Peak-search band, Hz |
 | `prominenceDb` | 3 | Minimum peak prominence, dB |
 | `minCoh` | 0.5 | Minimum |T|²-weighted coherence at a peak |
 | `title` | folder name | Viewer heading (`process` only) |
 
+The option and result-field names before 0.7 (`band`, `t0`, `hp`, `res.sp`, `res.disp`, ...) still work through 0.7.x with a warning and go in 0.8.0; see [CHANGELOG.md](../CHANGELOG.md).
+
 ## Shock and other transients
 
-The time-domain ODS reads the same folder ([method §8](../docs/method.md#8-time-domain-ods-for-transients-shock)). Always choose `hp` deliberately: about ¼ of the lowest mode of interest.
+The time-domain ODS reads the same folder ([method §8](../docs/method.md#8-time-domain-ods-for-transients-shock)). Always choose `highpassHz` deliberately: about ¼ of the lowest mode of interest.
 
 ```matlab
-res = ods.processTransient('my_shock_z', 'results/my_shock_z', struct('hp', 10, 't0', 0.2, 't1', 1.2));
+res = ods.processTransient('my_shock_z', 'results/my_shock_z', struct('highpassHz', 10, 'startS', 0.2, 'endS', 1.2));
 ods.animateTransient(res, 'el', 'disp')   % 'abs' | 'rel' | 'el';  'disp' | 'acc'
 ```
 
-Options for `ods.processTransient` / `ods.runTransient` (all optional): `t0`, `t1` (s), `hp` (5 Hz), `lp` (none), `baseline` (5 % of the window), `nEvents` (5), `minSpacing` (0.01 s), `svd` (true: SVD noise removal), `svdRank` ([]: automatic), plus `maxPoints` (4000) and `title` for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
+Options for `ods.processTransient` / `ods.runTransient` (all optional): `startS`, `endS` (s), `highpassHz` (5 Hz), `lowpassHz` (none), `baselineS` (5 % of the window), `nEvents` (5), `minSpacingS` (0.01 s), `svd` (true: SVD noise removal), `svdRank` ([]: automatic), plus `maxPoints` (4000) and `title` for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
 
 ## Outputs
 
@@ -76,7 +78,7 @@ These are the same as the Python version, except that `ods_results.mat` replaces
 | `ods.exportResults`, `ods.buildViewer`, `ods.animateShape` | MAT/CSV export, HTML viewer, MATLAB figure animation |
 | `ods.synthBoxModel`, `ods.synthSimulate`, `ods.synthWriteTest`, `ods.compareTruth` | Synthetic test with known modes |
 | `ods.processTransient`, `ods.runTransient` | Time-domain ODS for shock and other transients (the twin of `ods transient`; see below) |
-| `ods.transientFilter`, `ods.integrateAccel`, `ods.findEvents`, `ods.svdProjector` | Zero-phase filter, FFT integration to displacement, largest-deflection instants, SVD noise subspace |
+| `ods.transientFilter`, `ods.filterAndIntegrate`, `ods.findEvents`, `ods.svdProjector` | Zero-phase filter, FFT integration to displacement, largest-deflection instants, SVD noise subspace |
 | `ods.exportTransient`, `ods.buildTransientViewer`, `ods.animateTransient`, `ods.transientDisplayIndices` | MAT/CSV export, HTML viewer with a time slider, MATLAB figure animation |
 
 Every function has `help` text, e.g. `help ods.computeSpectra`. The method is described in [docs/method.md](../docs/method.md).

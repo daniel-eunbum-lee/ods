@@ -2,20 +2,29 @@ function res = runPipeline(test, opts)
 %RUNPIPELINE Test data -> spectra -> relative/elastic views -> peaks.
 %   res = ods.runPipeline(test)
 %   res = ods.runPipeline(test, opts) with optional fields
-%     df (0.625 Hz), band ([20 2000] Hz), prominenceDb (3), minCoh (0.5)
+%     df (0.625 Hz), bandHz ([20 2000] Hz), prominenceDb (3), minCoh (0.5)
+%   The old option name band still works through 0.7.x with a warning (ods:deprecated:band);
+%   giving band and bandHz together is an error.
 %
-%   Fields of res: test, sp (see computeSpectra), Trel, Tel, disp, dispEl (mm per unit
-%   input), rigidR, peaks (see findPeaks), band, Gctrl (combined control ASD in table units,
-%   units^2/Hz) and ctrlScale (the real per-bin scale s applied to T; 1 for one control).
-%   Several controls (test.controls, test.controlScheme 'average' or 'max'): the phase comes
-%   from test.control and |T| is scaled to the combined control level, s = sqrt((Gpp/gp^2)/Gctrl).
-%   Field data (test.control empty, a role=reference channel instead): Trel, Tel, dispEl and
-%   rigidR, Gctrl and ctrlScale are [], and disp is the absolute displacement per unit
-%   reference acceleration.
+%   Fields of res: test, spectra (see computeSpectra), Trel, Telastic (nf x nch),
+%   dispMmPerUnit, dispElasticMmPerUnit (nf x nch, mm per unit of input acceleration),
+%   rigidProjector (nresp x nresp), peaks (see findPeaks), bandHz, controlAsd (combined control
+%   ASD in table units, units^2/Hz) and controlScale (the real per-bin scale s applied to T; 1
+%   for one control). Several controls (test.controls, test.controlScheme 'average' or 'max'):
+%   the phase comes from test.control and |T| is scaled to the combined control level,
+%   s = sqrt((Gpp/gp^2)/controlAsd). Field data (test.control empty, a role=reference channel
+%   instead): Trel, Telastic, dispElasticMmPerUnit, rigidProjector, controlAsd and controlScale
+%   are [], and dispMmPerUnit is the absolute displacement per unit reference acceleration.
+%   Through 0.7.x res also carries the old field names (sp, Tel, disp, dispEl, rigidR, band,
+%   Gctrl, ctrlScale) with the same values; they go in 0.8.0.
 
     if nargin < 2, opts = struct(); end
+    opts = ods.renameOptions(opts, {'band', 'bandHz'}, 'ods.runPipeline');
+    % Old field names, kept beside the new ones through 0.7.x (issue #35)
+    oldFields = {'sp', 'spectra'; 'Tel', 'Telastic'; 'disp', 'dispMmPerUnit'; 'dispEl', 'dispElasticMmPerUnit'; ...
+        'rigidR', 'rigidProjector'; 'band', 'bandHz'; 'Gctrl', 'controlAsd'; 'ctrlScale', 'controlScale'};
     df = getOpt(opts, 'df', 0.625);
-    band = getOpt(opts, 'band', [20 2000]);
+    bandHz = getOpt(opts, 'bandHz', [20 2000]);
     prominenceDb = getOpt(opts, 'prominenceDb', 3);
     minCoh = getOpt(opts, 'minCoh', 0.5);
 
@@ -27,6 +36,7 @@ function res = runPipeline(test, opts)
         test.reference = test.control;
     end
     if ~isfield(test, 'controls'), test.controls = test.control; end   % hand-built struct
+    test = excitationAxisOf(test);
     test.controls = reshape(test.controls, 1, []);   % a column would make "for c = controls" run once
     if ~isempty(test.control) && ~ismember(test.control, test.controls)
         error('ods:runPipeline', 'The control (phase reference) must be one of test.controls');
@@ -41,17 +51,18 @@ function res = runPipeline(test, opts)
         spectra = ods.computeSpectra(test.data, test.reference, test.fs, nfft);
         others = setdiff(1:numel(test.channelNames), test.reference);
         res.test = test;
-        res.sp = spectra;
+        res.spectra = spectra;
         res.Trel = [];
-        res.Tel = [];
-        res.disp = ods.accelToDisplacement(spectra.T, spectra.f, test.units);
-        res.dispEl = [];
-        res.rigidR = [];
-        res.peaks = ods.findPeaks(spectra.f, spectra.T(:, others), spectra.coh(:, others), band, prominenceDb, minCoh, [], ...
+        res.Telastic = [];
+        res.dispMmPerUnit = ods.accelToDisplacement(spectra.T, spectra.f, test.units);
+        res.dispElasticMmPerUnit = [];
+        res.rigidProjector = [];
+        res.peaks = ods.findPeaks(spectra.f, spectra.T(:, others), spectra.coh(:, others), bandHz, prominenceDb, minCoh, [], ...
             spectra.Gxx(:, others));
-        res.band = band;
-        res.Gctrl = [];
-        res.ctrlScale = [];
+        res.bandHz = bandHz;
+        res.controlAsd = [];
+        res.controlScale = [];
+        res = ods.withOldFields(res, oldFields);
         return
     end
     for c = test.controls   % every control must carry a signal, not only the phase reference
@@ -65,7 +76,7 @@ function res = runPipeline(test, opts)
     % so T is per unit table acceleration along e; otherwise an inverted (-Z) or skewed
     % control breaks the relative view and the base-node motion.
     severalControls = numel(test.controls) > 1;
-    gains = test.channelDirs(test.controls, :) * test.excitation(:);
+    gains = test.channelDirs(test.controls, :) * test.excitationAxis(:);
     for j = 1:numel(gains)
         if abs(gains(j)) < 0.5
             name = 'Control';
@@ -83,16 +94,16 @@ function res = runPipeline(test, opts)
     % per bin to the control ASD the controller held to the profile (average or max of the
     % controls), so |T| reads "per unit of controlled level". controlScale is real, so the
     % phase is untouched; one control gives controlScale = 1 exactly.
-    Gctrl = ods.combineControls(spectra.Gxx, test.controls, gains, test.controlScheme);
+    controlAsd = ods.combineControls(spectra.Gxx, test.controls, gains, test.controlScheme);
     if severalControls
-        controlScale = sqrt((spectra.Gxx(:, test.control) / phaseRefGain ^ 2) ./ Gctrl);
-        controlScale(~isfinite(controlScale) | ~(Gctrl > 0)) = 1;
+        controlScale = sqrt((spectra.Gxx(:, test.control) / phaseRefGain ^ 2) ./ controlAsd);
+        controlScale(~isfinite(controlScale) | ~(controlAsd > 0)) = 1;
         spectra.T = spectra.T .* controlScale;
         % The table moves rigidly by controlScale (per unit controlled level) along e: subtract controlScale (d.e).
-        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitation, controlScale);
+        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitationAxis, controlScale);
     else
         controlScale = ones(size(spectra.f(:)));
-        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitation);
+        Trel = ods.relativeTransmissibility(spectra.T, test.channelDirs, test.excitationAxis);
     end
     Trel(:, test.control) = 0;   % the phase reference: zero relative motion by definition
 
@@ -102,20 +113,21 @@ function res = runPipeline(test, opts)
     Telastic(:, resp) = Trel(:, resp) * R.';   % table motion is rigid too, so T or T_rel give the same
 
     res.test = test;
-    res.sp = spectra;
+    res.spectra = spectra;
     res.Trel = Trel;
-    res.Tel = Telastic;
-    res.disp = ods.accelToDisplacement(Trel, spectra.f, test.units);
-    res.dispEl = ods.accelToDisplacement(Telastic, spectra.f, test.units);
-    res.rigidR = R;
+    res.Telastic = Telastic;
+    res.dispMmPerUnit = ods.accelToDisplacement(Trel, spectra.f, test.units);
+    res.dispElasticMmPerUnit = ods.accelToDisplacement(Telastic, spectra.f, test.units);
+    res.rigidProjector = R;
     % Peaks come from T per unit table motion: controlScale(f) follows the control spectra, not the unit.
     % Under max control a fixture resonance dips controlScale, which flattens a real mode on its flank
     % (parity-multi at df 2 Hz loses the 224 Hz mode if peaks are picked from the scaled T).
     % controlScale is one real number per bin, so MPC and the |T|^2-weighted coherence are unaffected.
-    res.peaks = ods.findPeaks(spectra.f, Ttable(:, resp), spectra.coh(:, resp), band, prominenceDb, minCoh);
-    res.band = band;
-    res.Gctrl = Gctrl;
-    res.ctrlScale = controlScale;
+    res.peaks = ods.findPeaks(spectra.f, Ttable(:, resp), spectra.coh(:, resp), bandHz, prominenceDb, minCoh);
+    res.bandHz = bandHz;
+    res.controlAsd = controlAsd;
+    res.controlScale = controlScale;
+    res = ods.withOldFields(res, oldFields);
 end
 
 function v = getOpt(opts, name, default)
@@ -123,5 +135,13 @@ function v = getOpt(opts, name, default)
         v = opts.(name);
     else
         v = default;
+    end
+end
+
+function test = excitationAxisOf(test)
+% A test struct built by hand before 0.7 may carry only the old field excitation.
+    if ~isfield(test, 'excitationAxis') && isfield(test, 'excitation')
+        warning('ods:deprecated:excitation', 'test.excitation is deprecated and will be removed in 0.8.0; use test.excitationAxis');
+        test.excitationAxis = test.excitation;
     end
 end

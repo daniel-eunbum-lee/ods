@@ -6,12 +6,13 @@ function model = synthBoxModel()
 %     rigid-body modes 33-87 Hz.
 %   * Top-panel centre node on bushings soft in Z only: "panel drum" mode ~283 Hz.
 %   * +0.8 kg on one top corner so bounce/pitch/roll couple under single-axis input.
-%   Units: m, kg, N/m. Fields: nodeIds, coords, M, K, lines, baseIds, baseXyz,
-%   zetaRigid, zetaElastic, rigidCutoffHz.
+%   Units: m, kg, N/m. Fields: nodeIds, nodeXyzM (n x 3, m), M, K, lines, baseIds, baseXyz,
+%   zetaRigid, zetaElastic, rigidCutoffHz. Through 0.7.x model also carries the old field name
+%   coords with the same value.
     boxXM = 0.30; boxYM = 0.20; boxZM = 0.15;
     corners = [0 0 0; boxXM 0 0; boxXM boxYM 0; 0 boxYM 0];
-    coords = [corners; corners(:, 1:2), repmat(boxZM, 4, 1); boxXM / 2, boxYM / 2, boxZM];
-    n = size(coords, 1);
+    nodeXyzM = [corners; corners(:, 1:2), repmat(boxZM, 4, 1); boxXM / 2, boxYM / 2, boxZM];
+    n = size(nodeXyzM, 1);
 
     massesKg = repmat(0.35, n, 1);
     massesKg(7) = massesKg(7) + 0.80;
@@ -25,7 +26,7 @@ function model = synthBoxModel()
     bars = [edges; diagonals];
     for e = 1:size(bars, 1)
         a = bars(e, 1); b = bars(e, 2);
-        u = coords(b, :) - coords(a, :);
+        u = nodeXyzM(b, :) - nodeXyzM(a, :);
         u = u / norm(u);
         K = assemblePair(K, a, b, kBarNPerM * (u' * u));
     end
@@ -40,7 +41,7 @@ function model = synthBoxModel()
 
     isolatorHeightM = 0.03;
     model.nodeIds = (1:n)';
-    model.coords = coords;
+    model.nodeXyzM = nodeXyzM;
     model.M = M;
     model.K = K;
     model.baseIds = (101:104)';
@@ -49,6 +50,7 @@ function model = synthBoxModel()
     model.zetaRigid = 0.04;
     model.zetaElastic = 0.02;
     model.rigidCutoffHz = 200;
+    model.coords = model.nodeXyzM;   % old name, through 0.7.x (issue #35)
 end
 
 function K = assemblePair(K, i, j, ke)

@@ -16,12 +16,12 @@ function animateTransient(res, viewMode, quantity, playbackRate)
         error('ods:animateTransient', 'The %s view needs a role=control (shaker table) channel; use ''abs''', viewMode);
     end
     switch [viewMode '/' quantity]
-        case 'abs/disp', viewValues = res.disp;    tableMotion = res.tableDisp;
+        case 'abs/disp', viewValues = res.dispMm;    tableMotion = res.tableDispMm;
         case 'abs/acc',  viewValues = res.acc;     tableMotion = res.tableAcc;
-        case 'rel/disp', viewValues = res.dispRel; tableMotion = [];
+        case 'rel/disp', viewValues = res.dispRelMm; tableMotion = [];
         case 'rel/acc',  viewValues = res.accRel;  tableMotion = [];
-        case 'el/disp',  viewValues = res.dispEl;  tableMotion = [];
-        case 'el/acc',   viewValues = res.accEl;   tableMotion = [];
+        case 'el/disp',  viewValues = res.dispElasticMm;  tableMotion = [];
+        case 'el/acc',   viewValues = res.accElastic;   tableMotion = [];
         otherwise, error('ods:animateTransient', 'viewMode must be abs, rel or el and quantity disp or acc');
     end
     if strcmp(quantity, 'disp'), unit = 'mm'; else, unit = test.units; end
@@ -32,11 +32,11 @@ function animateTransient(res, viewMode, quantity, playbackRate)
     U = zeros(numel(res.t), nn, 3);
     for j = 1:numel(proj)
         i = find(test.nodeIds == proj(j).nodeId);
-        U(:, i, :) = reshape(viewValues(:, proj(j).idx) * proj(j).P.', [], 1, 3);
+        U(:, i, :) = reshape(viewValues(:, proj(j).channelIdx) * proj(j).P.', [], 1, 3);
     end
     if hasControl
         for i = find(test.nodeIsBase(:)')
-            if isempty(tableMotion), U(:, i, :) = 0; else, U(:, i, :) = reshape(tableMotion * test.excitation(:)', [], 1, 3); end
+            if isempty(tableMotion), U(:, i, :) = 0; else, U(:, i, :) = reshape(tableMotion * test.excitationAxis(:)', [], 1, 3); end
         end
     end
     mag = sqrt(sum(U .^ 2, 3));

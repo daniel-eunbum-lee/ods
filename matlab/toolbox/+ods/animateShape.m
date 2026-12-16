@@ -9,7 +9,7 @@ function animateShape(res, freqHz, viewMode, cycles)
     end
     if nargin < 4 || isempty(cycles), cycles = Inf; end
     test = res.test;
-    [~, binIndex] = min(abs(res.sp.f - freqHz));
+    [~, binIndex] = min(abs(res.spectra.f - freqHz));
     [U, nodeIds, measured] = ods.nodeShapes(res, binIndex, viewMode);
     nodeXyz0 = test.nodeXyz;
 
@@ -24,7 +24,7 @@ function animateShape(res, freqHz, viewMode, cycles)
     ok = lineStart > 0 & lineEnd > 0;
     lineStart = lineStart(ok); lineEnd = lineEnd(ok);
 
-    fig = figure('Name', sprintf('ODS %.2f Hz (%s)', res.sp.f(binIndex), viewMode), 'Color', 'w');
+    fig = figure('Name', sprintf('ODS %.2f Hz (%s)', res.spectra.f(binIndex), viewMode), 'Color', 'w');
     ax = axes('Parent', fig);
     hold(ax, 'on'); axis(ax, 'equal'); grid(ax, 'on'); view(ax, -35, 22);
     xlabel(ax, 'X'); ylabel(ax, 'Y'); zlabel(ax, 'Z');
@@ -47,7 +47,7 @@ function animateShape(res, freqHz, viewMode, cycles)
     axisMargin = 0.15 * extent;
     lim = [min(nodeXyz0, [], 1) - axisMargin; max(nodeXyz0, [], 1) + axisMargin];
     axis(ax, lim(:)');
-    title(ax, sprintf('%.2f Hz, %s view: max |u| = %.3g mm/%s at node %d (MPC %.3f)', res.sp.f(binIndex), ...
+    title(ax, sprintf('%.2f Hz, %s view: max |u| = %.3g mm/%s at node %d (MPC %.3f)', res.spectra.f(binIndex), ...
         viewMode, umax, test.units, nodeIds(iMax), ods.mpc(U(measured, :))));
 
     phi = 0;
