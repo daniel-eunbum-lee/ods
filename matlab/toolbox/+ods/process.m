@@ -2,7 +2,7 @@ function res = process(testDir, outDir, opts)
 %PROCESS One call from a test folder to all outputs (MATLAB twin of `ods run`).
 %   res = ods.process(testDir)                       % outputs to ./outputs
 %   res = ods.process(testDir, outDir, opts)
-%   opts fields (all optional): df, band, prominenceDb, minCoh (see runPipeline), title.
+%   opts fields (all optional): df, bandHz, prominenceDb, minCoh (see runPipeline), title.
 %   Writes ods_results.mat, transmissibility/coherence/asd/ods_peaks CSVs and
 %   ods_viewer.html; prints a summary, and a truth comparison if truth.mat exists.
     if nargin < 2 || isempty(outDir), outDir = 'outputs'; end
@@ -15,7 +15,7 @@ function res = process(testDir, outDir, opts)
     if isfield(opts, 'title') && ~isempty(opts.title), name = opts.title; end
     files{end + 1} = ods.buildViewer(res, fullfile(outDir, 'ods_viewer.html'), name);
 
-    spectra = res.sp;
+    spectra = res.spectra;
     fprintf('%d channels, fs %g Hz, nfft %d (df %.3f Hz), %d averages, %.1f s\n', ...
         numel(test.channelNames), test.fs, spectra.nfft, spectra.f(2), spectra.nAvg, toc);
     if ~isempty(test.control) && numel(test.controls) > 1

@@ -15,12 +15,13 @@ function test = loadTest(testDir)
 %   (time.npz is Python-only; convert with `ods synth --format mat` or save a .mat.)
 %
 %   Returned struct fields:
-%     fs, units, excitation (1x3), data (N x nch), channelNames (1 x nch cellstr),
+%     fs, units, excitationAxis (1x3), data (N x nch), channelNames (1 x nch cellstr),
 %     channelNodes (nch x 1), channelDirs (nch x 3), control (the phase-reference control
 %     column, [] for field data), controls (every control column, 1 x k), controlScheme
 %     ('average', 'max', or '' when not set), reference (H1 column: the control, or the
 %     role=reference channel), responses (shape channels: all but the controls), nodeIds,
-%     nodeXyz, nodeIsBase, lines (L x 2). excitation is 1x0 for field data (no table).
+%     nodeXyz, nodeIsBase, lines (L x 2). excitationAxis is 1x0 for field data (no table).
+%     Through 0.7.x test also carries the old field name excitation with the same value.
 
     meta = struct();
     metaPath = fullfile(testDir, 'test.json');
@@ -162,7 +163,7 @@ function test = loadTest(testDir)
             error('ods:loadTest', ['excitation_axis applies only to a shaker test with a role=control channel; ' ...
                 'remove it (or set it to null) for field data with role=reference']);
         end
-        test.excitation = zeros(1, 0);
+        test.excitationAxis = zeros(1, 0);
     elseif axisSet
         raw = meta.excitation_axis;
         axisName = '';
@@ -178,9 +179,9 @@ function test = loadTest(testDir)
             error('ods:loadTest', 'excitation_axis must be X, Y or Z (optionally signed), got %s', ...
                 char(raw));
         end
-        test.excitation = ods.parseDirection(axisName);
+        test.excitationAxis = ods.parseDirection(axisName);
     else
-        test.excitation = test.channelDirs(control, :);   % the phase-reference control's direction
+        test.excitationAxis = test.channelDirs(control, :);   % the phase-reference control's direction
     end
 
     test.fs = fs;
@@ -199,6 +200,7 @@ function test = loadTest(testDir)
     test.nodeIds = nodeIds(:);
     test.nodeXyz = nodeXyz;
     test.nodeIsBase = nodeIsBase(:);
+    test.excitation = test.excitationAxis;   % old name, through 0.7.x (issue #35)
 end
 
 function c = column(tbl, name)

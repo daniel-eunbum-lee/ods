@@ -16,7 +16,7 @@ function varargout = run_tests(mode)
         @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, @testTransientSvd, ...
-        @testSharedCases, @testEndToEndSynthetic, @testPublicNames};
+        @testSharedCases, @testEndToEndSynthetic, @testPublicNames, @testDeprecatedNames};
     names = cellfun(@func2str, tests, 'UniformOutput', false);
     if nargin > 0
         if strcmp(mode, 'names')
@@ -188,7 +188,7 @@ function testFindPeaksPlateau()
     x = zeros(100, 1); x(40:42) = 10; x(39) = 5; x(43) = 5;
     T = 10 .^ (x / 20);
     peaks = ods.findPeaks(f, T, ones(100, 1), [0 99], 3, 0.5, 1);
-    check(numel(peaks) == 1 && peaks(1).index == 41, 'plateau peak index');
+    check(numel(peaks) == 1 && peaks(1).binIndex == 41, 'plateau peak index');
 end
 
 function testFindPeaksBandEdge()
@@ -230,7 +230,7 @@ function testSkewedControl()
     % A control tilted to read g = +/-0.8 of the table must give the same views (issue #12).
     here = fileparts(mfilename('fullpath'));
     test = ods.loadTest(fullfile(here, '..', '..', 'testdata', 'data', 'parity'));
-    opts = struct('df', 4, 'band', [20 450]);
+    opts = struct('df', 4, 'bandHz', [20 450]);
     base = ods.runPipeline(test, opts);
     resp = test.responses;
     for g = [0.8, -0.8]
@@ -238,10 +238,10 @@ function testSkewedControl()
         sk.data(:, sk.control) = g * sk.data(:, sk.control);
         sk.channelDirs(sk.control, :) = [0.6 0 g];
         r = ods.runPipeline(sk, opts);
-        checkClose(r.sp.T(:, resp), base.sp.T(:, resp), 1e-9, 1e-12, sprintf('T, g = %g', g));
+        checkClose(r.spectra.T(:, resp), base.spectra.T(:, resp), 1e-9, 1e-12, sprintf('T, g = %g', g));
         checkClose(r.Trel, base.Trel, 1e-9, 1e-12, sprintf('T_rel, g = %g', g));
-        checkClose(r.Tel, base.Tel, 1e-9, 1e-12, sprintf('T_el, g = %g', g));
-        checkClose(r.sp.T(2:end, sk.control), g * ones(numel(r.sp.f) - 1, 1), 0, 1e-12, ...
+        checkClose(r.Telastic, base.Telastic, 1e-9, 1e-12, sprintf('T_el, g = %g', g));
+        checkClose(r.spectra.T(2:end, sk.control), g * ones(numel(r.spectra.f) - 1, 1), 0, 1e-12, ...
             sprintf('control column, g = %g', g));
     end
 end
@@ -256,7 +256,7 @@ function testExcitationAxis()
     for i = 1:size(good, 1)
         writeJson(d, good{i, 1});
         t = ods.loadTest(d);
-        checkClose(t.excitation, good{i, 2}, 0, 0, ['excitation_axis ' good{i, 1}]);
+        checkClose(t.excitationAxis, good{i, 2}, 0, 0, ['excitation_axis ' good{i, 1}]);
     end
     for bad = {'"vertical"', '""', '"--Z"', '"+-Z"', '90', '["Z"]', 'true', '{}'}
         writeJson(d, bad{1});
@@ -277,17 +277,17 @@ function testReferenceRole()
     src = fullfile(here, '..', '..', 'testdata', 'data', 'parity-field');
     test = ods.loadTest(src);
     check(isempty(test.control) && strcmp(test.channelNames{test.reference}, 'N5Z'), 'reference N5Z, no control');
-    check(isempty(test.excitation), 'no excitation axis without a control');
+    check(isempty(test.excitationAxis), 'no excitation axis without a control');
     check(numel(test.responses) == numel(test.channelNames), 'the reference is part of the shape');
 
-    res = ods.runPipeline(test, struct('df', 4, 'band', [20 450]));
-    check(isempty(res.Trel) && isempty(res.Tel) && isempty(res.dispEl) && isempty(res.rigidR), 'no rel / el view');
-    checkClose(res.sp.T(2:end, test.reference), ones(numel(res.sp.f) - 1, 1), 0, 1e-12, 'T of the reference');
-    U = ods.nodeShapes(res, res.peaks(1).index, 'abs');
+    res = ods.runPipeline(test, struct('df', 4, 'bandHz', [20 450]));
+    check(isempty(res.Trel) && isempty(res.Telastic) && isempty(res.dispElasticMmPerUnit) && isempty(res.rigidProjector), 'no rel / el view');
+    checkClose(res.spectra.T(2:end, test.reference), ones(numel(res.spectra.f) - 1, 1), 0, 1e-12, 'T of the reference');
+    U = ods.nodeShapes(res, res.peaks(1).binIndex, 'abs');
     check(all(isfinite(U(:))), 'abs node shapes');
     threw = false;
     try
-        ods.nodeShapes(res, res.peaks(1).index, 'rel');
+        ods.nodeShapes(res, res.peaks(1).binIndex, 'rel');
     catch err
         threw = strcmp(err.identifier, 'ods:nodeShapes');
     end
@@ -314,7 +314,7 @@ function testReferenceRole()
     one = res;
     keepCh = ~(one.test.channelNodes == 5) | strcmp(one.test.channelNames(:), 'N5Z');
     html1 = ods.readText(ods.buildViewer(ods.runPipeline(dropChannels(one.test, find(~keepCh)), ...
-        struct('df', 4, 'band', [20 450])), fullfile(d, 'out', 'v1.html'), 'one'));
+        struct('df', 4, 'bandHz', [20 450])), fullfile(d, 'out', 'v1.html'), 'one'));
     check(isempty(regexp(html1, ',\]', 'once')), 'viewer JSON has no "[x,]"');
     % Field data has no table: a reference on a base node (CTRL, node 100) moves with its sensor
     copyFolderFiles(fullfile(here, '..', '..', 'testdata', 'data', 'parity'), fullfile(d, 'b'));
@@ -322,8 +322,8 @@ function testReferenceRole()
     writeText(fullfile(b, 'channels.csv'), strrep(ods.readText(fullfile(b, 'channels.csv')), ...
         'CTRL,100,+Z,control', 'CTRL,100,+Z,reference'));
     writeJson(b, 'null');
-    rb = ods.runPipeline(ods.loadTest(b), struct('df', 4, 'band', [20 450]));
-    [Ub, idsB, measB] = ods.nodeShapes(rb, rb.peaks(1).index, 'abs');
+    rb = ods.runPipeline(ods.loadTest(b), struct('df', 4, 'bandHz', [20 450]));
+    [Ub, idsB, measB] = ods.nodeShapes(rb, rb.peaks(1).binIndex, 'abs');
     i100 = find(idsB == 100);
     check(measB(i100) && abs(Ub(i100, 3)) > 0, 'base-node reference is drawn from its sensor');
     bare = rmfield(test, 'reference');
@@ -359,22 +359,22 @@ function testMultiControl()
     % The shared case parity-box-multi checks the numbers against Python; this checks the rules.
     here = fileparts(mfilename('fullpath'));
     src = fullfile(here, '..', '..', 'testdata', 'data', 'parity-multi');
-    opts = struct('df', 4, 'band', [20 450]);
+    opts = struct('df', 4, 'bandHz', [20 450]);
     test = ods.loadTest(src);
     check(isequal(test.channelNames(test.controls), {'CTRL3', 'CTRL', 'CTRL2'}), 'every control, in column order');
     check(strcmp(test.channelNames{test.control}, 'CTRL') && test.reference == test.control, 'named phase reference');
     check(strcmp(test.controlScheme, 'max') && ~any(ismember(test.controls, test.responses)), 'scheme; controls not in the shape');
 
     res = ods.runPipeline(test, opts);
-    gains = test.channelDirs(test.controls, :) * test.excitation(:);
-    checkClose(res.Gctrl, max(res.sp.Gxx(:, test.controls) ./ (gains' .^ 2), [], 2), 1e-12, 0, 'Gctrl = max of the controls');
-    check(all(res.ctrlScale <= 1 + 1e-12), 'max scheme: s <= 1');
+    gains = test.channelDirs(test.controls, :) * test.excitationAxis(:);
+    checkClose(res.controlAsd, max(res.spectra.Gxx(:, test.controls) ./ (gains' .^ 2), [], 2), 1e-12, 0, 'Gctrl = max of the controls');
+    check(all(res.controlScale <= 1 + 1e-12), 'max scheme: s <= 1');
     check(all(res.Trel(:, test.control) == 0), 'phase reference has no relative motion');
-    [~, k] = min(abs(res.sp.f - 180));
+    [~, k] = min(abs(res.spectra.f - 180));
     [U, ids] = ods.nodeShapes(res, k, 'abs');
     i100 = find(ids == 100);
-    sc = ods.accelToDisplacement(1, res.sp.f(k), test.units);
-    checkClose(U(i100, :), test.excitation * sc * res.ctrlScale(k), 1e-12, 0, 'base node moves s x table');
+    sc = ods.accelToDisplacement(1, res.spectra.f(k), test.units);
+    checkClose(U(i100, :), test.excitationAxis * sc * res.controlScale(k), 1e-12, 0, 'base node moves s x table');
     Ur = ods.nodeShapes(res, k, 'rel');
     check(all(Ur(i100, :) == 0), 'base node at rest in rel');
 
@@ -384,7 +384,7 @@ function testMultiControl()
     r = load(fullfile(d, 'out', 'ods_results.mat'));
     check(strcmp(r.control_scheme, 'max') && isequal(r.control_channels(:)', test.controls) && ...
         r.reference_channel == test.control, 'export: controls, scheme, phase reference');
-    check(isequal(r.Gctrl, res.Gctrl) && isequal(r.ctrl_scale, res.ctrlScale), 'export: Gctrl, ctrl_scale');
+    check(isequal(r.Gctrl, res.controlAsd) && isequal(r.ctrl_scale, res.controlScale), 'export: Gctrl, ctrl_scale');
     asdHead = regexp(ods.readText(fullfile(d, 'out', 'asd.csv')), '\n', 'split');
     check(~isempty(regexp(asdHead{1}, ',control_max_g\^2/Hz$', 'once')), 'asd.csv control column: %s', asdHead{1});
     html = ods.readText(ods.buildViewer(res, fullfile(d, 'out', 'v.html'), 'multi'));
@@ -402,11 +402,11 @@ function testMultiControl()
     t3.controls = [c, numel(t3.channelNames) - 1, numel(t3.channelNames)];
     t3.controlScheme = 'average';
     r3 = ods.runPipeline(t3, opts);
-    checkClose(r3.ctrlScale(2:end), ones(numel(r3.sp.f) - 1, 1), 1e-12, 0, 'identical controls: s = 1');
+    checkClose(r3.controlScale(2:end), ones(numel(r3.spectra.f) - 1, 1), 1e-12, 0, 'identical controls: s = 1');
     rs = single.test.responses;
-    checkClose(r3.Tel(:, rs), single.Tel(:, rs), 1e-9, 1e-12, 'identical controls: elastic view unchanged');
+    checkClose(r3.Telastic(:, rs), single.Telastic(:, rs), 1e-9, 1e-12, 'identical controls: elastic view unchanged');
     check(isequal([r3.peaks.f], [single.peaks.f]), 'identical controls: same peaks');
-    check(numel(single.ctrlScale) == numel(single.sp.f) && all(single.ctrlScale == 1), 'one control: s = 1');
+    check(numel(single.controlScale) == numel(single.spectra.f) && all(single.controlScale == 1), 'one control: s = 1');
 
     % Loading rules on edited copies of test.json / channels.csv
     copyFolderFiles(src, fullfile(d, 't'));
@@ -449,8 +449,8 @@ function testMultiControl()
     end
     check(threw, 'a constant control is named');
     % Peaks come from the unscaled T: at df 2 Hz the scaled one loses the real 224 Hz mode
-    r2 = ods.runPipeline(test, struct('df', 2, 'band', [20 450]));
-    s2 = ods.runPipeline(single.test, struct('df', 2, 'band', [20 450]));
+    r2 = ods.runPipeline(test, struct('df', 2, 'bandHz', [20 450]));
+    s2 = ods.runPipeline(single.test, struct('df', 2, 'bandHz', [20 450]));
     check(any([r2.peaks.f] == 224) && isequal([r2.peaks.f], [s2.peaks.f]), 'df 2 Hz peaks include 224 Hz');
     % Field data must not carry control settings
     f = fullfile(d, 'f');
@@ -481,7 +481,7 @@ function p = writeTruthLike(d, res)
     for i = 1:numel(res.peaks)
         for c = t.responses
             [~, a] = max(abs(t.channelDirs(c, :)));
-            phi(3 * (find(nodeIds == t.channelNodes(c), 1) - 1) + a, i) = real(res.sp.T(res.peaks(i).index, c));
+            phi(3 * (find(nodeIds == t.channelNodes(c), 1) - 1) + a, i) = real(res.spectra.T(res.peaks(i).binIndex, c));
         end
     end
     fn = [res.peaks.f]'; %#ok<NASGU>
@@ -574,7 +574,7 @@ function testSafeOutput()
     test.channelNames{resp(1)} = '=HYPERLINK("x")';
     test.channelNames{resp(2)} = 'a,b';
     test.channelNames{resp(3)} = '<!--<script>';
-    res = ods.runPipeline(test, struct('df', 4, 'band', [20 450]));
+    res = ods.runPipeline(test, struct('df', 4, 'bandHz', [20 450]));
     res.test.units = 'g,=x';
     d = tempname();
     cleaner = onCleanup(@() rmdir(d, 's'));
@@ -610,7 +610,7 @@ function testTransientFilter()
     fs = 5120;
     t = (0:4 * fs - 1)' / fs;
     a = sin(2 * pi * 50 * t);
-    [acc, d] = ods.integrateAccel(a, fs, 2, [], 'g', 0);
+    [acc, d] = ods.filterAndIntegrate(a, fs, 2, [], 'g', 0);
     mid = fs + 1:3 * fs;
     B = [sin(2 * pi * 50 * t(mid)), cos(2 * pi * 50 * t(mid))];
     sc = B \ d(mid);
@@ -643,33 +643,34 @@ function testTransientViews()
     for c = 1:size(test.data, 2)
         d = test.channelDirs(c, :);
         if c == test.control
-            rig.data(:, c) = b * (d * test.excitation(:));
+            rig.data(:, c) = b * (d * test.excitationAxis(:));
         else
             p = test.nodeXyz(test.nodeIds == test.channelNodes(c), :);
-            accv = b * test.excitation(:)' + v + cross(alpha, repmat(p, n, 1), 2);
+            accv = b * test.excitationAxis(:)' + v + cross(alpha, repmat(p, n, 1), 2);
             rig.data(:, c) = accv * d';
         end
     end
-    r = ods.runTransient(rig, struct('hp', 4));   % 0.5 s record: hp >= 4 Hz avoids the short-window warning
+    r = ods.runTransient(rig, struct('highpassHz', 4));   % 0.5 s record: hp >= 4 Hz avoids the short-window warning
     resp = test.responses;
-    check(max(max(abs(r.dispRel(:, resp)))) > 0.01, 'rigid motion is there in the relative view');
-    check(max(abs(r.dispEl(:))) < 1e-9 * max(abs(r.dispRel(:))), 'rigid motion has no elastic part');
+    check(max(max(abs(r.dispRelMm(:, resp)))) > 0.01, 'rigid motion is there in the relative view');
+    check(max(abs(r.dispElasticMm(:))) < 1e-9 * max(abs(r.dispRelMm(:))), 'rigid motion has no elastic part');
 
     ref = ods.runTransient(test);
     inv = test;
     inv.data(:, test.control) = -test.data(:, test.control);
     inv.channelDirs(test.control, :) = -test.channelDirs(test.control, :);
     r = ods.runTransient(inv);
-    check(max(abs(r.dispEl(:) - ref.dispEl(:))) < 1e-9 * max(abs(ref.dispEl(:))), 'inverted control: same elastic view');
-    check(isequal([r.events.index], [ref.events.index]), 'inverted control: same events');
+    check(max(abs(r.dispElasticMm(:) - ref.dispElasticMm(:))) < 1e-9 * max(abs(ref.dispElasticMm(:))), 'inverted control: same elastic view');
+    check(isequal([r.events.sampleIndex], [ref.events.sampleIndex]), 'inverted control: same events');
     check(strcmp(ref.eventView, 'elastic') && numel(ref.events) == 5, 'five elastic events by default');
 
     lastwarn('');
-    ods.runTransient(test, struct('t0', 0.08, 't1', 0.2));   % prints the expected warning
+    ods.runTransient(test, struct('startS', 0.08, 'endS', 0.2));   % prints the expected warning
     [msg, id] = lastwarn();
     check(strcmp(id, 'ods:runTransient:shortWindow') && ~isempty(strfind(msg, '2/hp')), 'short window warns'); %#ok<STREMP>
-    bad = {struct('hp', 0), 'hp must'; struct('hp', 10, 'lp', 5), 'lp must'; struct('t0', 0.3, 't1', 0.3), 'Window must'; ...
-        struct('t0', 0.3, 't1', 0.31), 'at least 64'; struct('baseline', -1), 'baseline must'};
+    bad = {struct('highpassHz', 0), 'highpassHz must'; struct('highpassHz', 10, 'lowpassHz', 5), 'lowpassHz must'; ...
+        struct('startS', 0.3, 'endS', 0.3), 'Window must'; struct('startS', 0.3, 'endS', 0.31), 'at least 64'; ...
+        struct('baselineS', -1), 'baselineS must'};
     for i = 1:size(bad, 1)
         try
             ods.runTransient(test, bad{i, 1});
@@ -695,12 +696,12 @@ function testTransientField()
     f.controls = zeros(1, 0);
     f.reference = find(strcmp(f.channelNames, 'N5Z'));
     f.responses = 1:numel(keep);
-    f.excitation = zeros(1, 0);
+    f.excitationAxis = zeros(1, 0);
     r = ods.runTransient(f);
-    check(isempty(r.dispEl) && isempty(r.rigidR) && strcmp(r.eventView, 'absolute'), 'absolute view only');
-    checkClose(r.dispRaw, shaker.disp(:, keep), 0, 1e-12, 'absolute displacement is role-independent');
+    check(isempty(r.dispElasticMm) && isempty(r.rigidProjector) && strcmp(r.eventView, 'absolute'), 'absolute view only');
+    checkClose(r.dispRawMm, shaker.dispMm(:, keep), 0, 1e-12, 'absolute displacement is role-independent');
     N = r.svdNoise;
-    checkClose(r.disp, r.dispRaw - r.dispRaw * N, 0, 1e-12, 'field data cleaned with I - P');
+    checkClose(r.dispMm, r.dispRawMm - r.dispRawMm * N, 0, 1e-12, 'field data cleaned with I - P');
     [P, ~, ~, ~, ~] = ods.svdProjector(r.accRaw);
     checkClose(eye(size(N)) - N, P, 0, 1e-12, 'field subspace from the absolute acceleration');
     d = tempname();
@@ -774,21 +775,22 @@ function testTransientSvd()
     off = ods.runTransient(test, struct('svd', false));
     resp = test.responses;
     N = on.svdNoise;
-    R = on.rigidR;
-    check(on.svd && ~off.svd && isempty(off.accRaw), 'svd flag and raw copies');
+    R = on.rigidProjector;
+    check(on.svdApplied && ~off.svdApplied && isempty(off.accRaw), 'svd flag and raw copies');
     checkClose(on.accRaw, off.acc, 0, 0, 'raw copy is the uncleaned data');
     checkClose(N, off.svdNoise, 0, 0, 'noise matrix computed with the switch off too');
     checkClose(R * N, N, 0, 1e-10, 'noise lies in the elastic subspace');
-    rigid = test.channelDirs(resp, :) * test.excitation(:);
+    rigid = test.channelDirs(resp, :) * test.excitationAxis(:);
     check(max(abs(N * rigid)) < 1e-10 * norm(rigid), 'the table translation is not noise');
-    f = {'acc', 'disp', 'accRel', 'dispRel', 'accEl', 'dispEl'};
+    f = {'acc', 'dispMm', 'accRel', 'dispRelMm', 'accElastic', 'dispElasticMm'};
     for k = 1:numel(f)
         a = off.(f{k});
         checkClose(on.(f{k})(:, resp), a(:, resp) - a(:, resp) * N, 0, 1e-12 * max(abs(a(:))), ['cleaned ' f{k}]);
         checkClose(on.(f{k})(:, test.controls), a(:, test.controls), 0, 0, ['control untouched in ' f{k}]);
     end
-    check(isequal([on.events.index], [on.eventsSvd.index]) && isequal([off.events.index], [off.eventsRaw.index]) ...
-        && isequal([on.eventsRaw.index], [off.eventsRaw.index]), 'event sets');
+    check(isequal([on.events.sampleIndex], [on.eventsSvd.sampleIndex]) ...
+        && isequal([off.events.sampleIndex], [off.eventsRaw.sampleIndex]) ...
+        && isequal([on.eventsRaw.sampleIndex], [off.eventsRaw.sampleIndex]), 'event sets');
     r6 = ods.runTransient(test, struct('svdRank', 6));
     check(r6.svdRank == 6 && abs(trace(R - r6.svdNoise) - 6) < 1e-9, 'svdRank option');
     bad = {struct('svd', 'yes'), 'svd must'; struct('svdRank', 0), 'svdRank must be a positive'; ...
@@ -812,7 +814,7 @@ function testTransientSvd()
     lastwarn('');
     rf = ods.runTransient(few);
     [~, id] = lastwarn();
-    check(strcmp(id, 'ods:runTransient:fewDirections') && rf.svdDirs < 10, 'few directions warn');
+    check(strcmp(id, 'ods:runTransient:fewDirections') && rf.svdNDirections < 10, 'few directions warn');
     lastwarn('');
     ods.runTransient(few, struct('svdRank', 2));
     [~, id] = lastwarn();
@@ -823,15 +825,15 @@ function testTransientSvd()
     lastwarn('');
     rn = ods.runTransient(noisy);
     [~, id] = lastwarn();
-    check(strcmp(id, 'ods:runTransient:noStructure') && rn.svdRankAuto == 0 && rn.svdRank == rn.svdDirs, 'rank 0 warns and keeps all');
+    check(strcmp(id, 'ods:runTransient:noStructure') && rn.svdRankAuto == 0 && rn.svdRank == rn.svdNDirections, 'rank 0 warns and keeps all');
     rnOff = ods.runTransient(noisy, struct('svd', false));
-    check(max(abs(rn.svdNoise(:))) < 1e-12 && isequal(rn.dispEl, rnOff.dispEl), 'rank 0 leaves the data unchanged');
+    check(max(abs(rn.svdNoise(:))) < 1e-12 && isequal(rn.dispElasticMm, rnOff.dispElasticMm), 'rank 0 leaves the data unchanged');
 
     d = tempname();
     cleaner = onCleanup(@() rmdir(d, 's'));
     ods.exportTransient(on, d);
     m = load(fullfile(d, 'transient_results.mat'));
-    check(m.svd && m.svd_rank == on.svdRank && m.svd_dirs == on.svdDirs, 'svd fields saved');
+    check(m.svd && m.svd_rank == on.svdRank && m.svd_dirs == on.svdNDirections, 'svd fields saved');
     checkClose(m.svd_noise, N, 0, 0, 'noise matrix saved');
     html = ods.readText(ods.buildTransientViewer(off, fullfile(d, 'v.html')));
     check(~isempty(strfind(html, '"svd":false')) && ~isempty(strfind(html, '"svdNoise":[[')) ...
@@ -856,11 +858,11 @@ function testSharedCases()
             svdOn = true; svdRank = [];
             if isfield(o, 'svd'), svdOn = o.svd; end
             if isfield(o, 'svd_rank'), svdRank = o.svd_rank; end   % JSON null decodes to []
-            res = ods.runTransient(test, struct('t0', o.t0, 't1', o.t1, 'hp', o.hp, 'nEvents', o.n_events, ...
-                'minSpacing', o.min_spacing, 'svd', svdOn, 'svdRank', svdRank));
+            res = ods.runTransient(test, struct('startS', o.t0, 'endS', o.t1, 'highpassHz', o.hp, 'nEvents', o.n_events, ...
+                'minSpacingS', o.min_spacing, 'svd', svdOn, 'svdRank', svdRank));
             actual = transientActuals(res);
         else
-            res = ods.runPipeline(test, struct('df', spec.options.df, 'band', spec.options.band(:)'));
+            res = ods.runPipeline(test, struct('df', spec.options.df, 'bandHz', spec.options.band(:)'));
             actual = sharedActuals(res);
         end
         for c = 1:numel(spec.checks)
@@ -875,40 +877,40 @@ end
 
 function a = sharedActuals(res)
     % The quantities a case may check, under the names used in the golden files.
-    a.f = res.sp.f;
-    a.T = res.sp.T;
-    a.coh = res.sp.coh;
-    a.Gbb = res.sp.Gbb;
-    a.Gxx = res.sp.Gxx;
+    a.f = res.spectra.f;
+    a.T = res.spectra.T;
+    a.coh = res.spectra.coh;
+    a.Gbb = res.spectra.Gbb;
+    a.Gxx = res.spectra.Gxx;
     a.T_rel = res.Trel;
-    a.T_el = res.Tel;
-    a.disp = res.disp;
-    a.disp_el = res.dispEl;
-    a.rigid_R = res.rigidR;
-    a.Gctrl = res.Gctrl;
-    a.ctrl_scale = res.ctrlScale;
-    a.nfft = res.sp.nfft;
-    a.n_avg = res.sp.nAvg;
-    a.peak_index = [res.peaks.index];
+    a.T_el = res.Telastic;
+    a.disp = res.dispMmPerUnit;
+    a.disp_el = res.dispElasticMmPerUnit;
+    a.rigid_R = res.rigidProjector;
+    a.Gctrl = res.controlAsd;
+    a.ctrl_scale = res.controlScale;
+    a.nfft = res.spectra.nfft;
+    a.n_avg = res.spectra.nAvg;
+    a.peak_index = [res.peaks.binIndex];
     a.peak_f = [res.peaks.f];
     a.peak_mpc = [res.peaks.mpc];
-    a.peak_coh = [res.peaks.coh];
+    a.peak_coh = [res.peaks.cohWeighted];
 end
 
 function a = transientActuals(res)
     % The quantities a "pipeline": "transient" case may check (event indices are 1-based).
     a.tr_t = res.t;
-    a.tr_disp = res.disp;
-    a.tr_acc_el = res.accEl;
-    a.tr_disp_el = res.dispEl;
-    a.tr_table_disp = res.tableDisp;
-    a.tr_event_index = [res.events.index];
+    a.tr_disp = res.dispMm;
+    a.tr_acc_el = res.accElastic;
+    a.tr_disp_el = res.dispElasticMm;
+    a.tr_table_disp = res.tableDispMm;
+    a.tr_event_index = [res.events.sampleIndex];
     a.tr_event_t = [res.events.t];
-    if res.svd, a.tr_disp_raw = res.dispRaw; else, a.tr_disp_raw = res.disp; end
-    a.tr_event_index_raw = [res.eventsRaw.index];
+    if res.svdApplied, a.tr_disp_raw = res.dispRawMm; else, a.tr_disp_raw = res.dispMm; end
+    a.tr_event_index_raw = [res.eventsRaw.sampleIndex];
     a.tr_svd_rank = res.svdRank;
-    a.tr_svd_dirs = res.svdDirs;
-    a.tr_svd_s = res.svdS;
+    a.tr_svd_dirs = res.svdNDirections;
+    a.tr_svd_s = res.svdSingularValues;
     a.tr_svd_noise = res.svdNoise;
 end
 
@@ -927,7 +929,7 @@ function testEndToEndSynthetic()
         [~, a] = max(abs(res.test.channelDirs(c, :)));
         rows(m) = 3 * (res.test.channelNodes(c) - 1) + a;
     end
-    df = res.sp.f(2);
+    df = res.spectra.f(2);
     cases = {54.6, 'rel', 0.99; 283.3, 'el', 0.98; 348.7, 'el', 0.93};
     for i = 1:size(cases, 1)
         [fn, view, macMin] = cases{i, :};
@@ -937,9 +939,9 @@ function testEndToEndSynthetic()
         [~, j] = min(abs(tr.fn - fn));
         phi = tr.phi(rows, j);
         if strcmp(view, 'rel')
-            v = ods.mac(res.disp(pk.index, resp), phi);
+            v = ods.mac(res.dispMmPerUnit(pk.binIndex, resp), phi);
         else
-            v = ods.mac(res.dispEl(pk.index, resp), res.rigidR * phi);
+            v = ods.mac(res.dispElasticMmPerUnit(pk.binIndex, resp), res.rigidProjector * phi);
         end
         check(v > macMin, 'MAC at %.1f Hz = %.3f (< %.2f)', fn, v, macMin);
     end
@@ -965,16 +967,19 @@ function testPublicNames()
     data = fullfile(here, '..', '..', 'testdata', 'data');
     d = tempname();
     cleaner = onCleanup(@() rmdir(d, 's'));
-    opts = struct('df', 4, 'band', [20 450]);
+    opts = struct('df', 4, 'bandHz', [20 450]);
 
     test = ods.loadTest(fullfile(data, 'parity'));
     checkNames(test, {'channelDirs', 'channelNames', 'channelNodes', 'control', 'controlScheme', 'controls', ...
-        'data', 'excitation', 'fs', 'lines', 'nodeIds', 'nodeIsBase', 'nodeXyz', 'reference', 'responses', 'units'}, 'test');
+        'data', 'excitationAxis', 'fs', 'lines', 'nodeIds', 'nodeIsBase', 'nodeXyz', 'reference', 'responses', 'units', ...
+        'excitation'}, 'test');   % last: old name, through 0.7.x
     res = ods.runPipeline(test, opts);
-    spectral = {'Gctrl', 'Tel', 'Trel', 'band', 'ctrlScale', 'disp', 'dispEl', 'peaks', 'rigidR', 'sp', 'test'};
+    spectral = {'controlAsd', 'Telastic', 'Trel', 'bandHz', 'controlScale', 'dispMmPerUnit', 'dispElasticMmPerUnit', ...
+        'peaks', 'rigidProjector', 'spectra', 'test', ...
+        'Gctrl', 'Tel', 'band', 'ctrlScale', 'disp', 'dispEl', 'rigidR', 'sp'};   % second line: old names, through 0.7.x
     checkNames(res, spectral, 'spectral result');
-    checkNames(res.sp, {'Gbb', 'Gxx', 'T', 'coh', 'f', 'nAvg', 'nfft'}, 'spectra');
-    checkNames(res.peaks, {'coh', 'f', 'index', 'indicatorDb', 'mpc'}, 'peaks');
+    checkNames(res.spectra, {'Gbb', 'Gxx', 'T', 'coh', 'f', 'nAvg', 'nfft'}, 'spectra');
+    checkNames(res.peaks, {'cohWeighted', 'f', 'binIndex', 'indicatorDb', 'mpc', 'coh', 'index'}, 'peaks');
     matField = {'Gbb', 'Gxx', 'T', 'channel_dirs', 'channel_nodes', 'channels', 'coherence', 'disp_mm_per_unit', ...
         'f', 'fs', 'n_avg', 'nfft', 'peak_coh_weighted', 'peak_f', 'peak_index', 'peak_mpc_abs', ...
         'peak_shapes_mm_per_unit', 'reference_channel', 'reference_role'};
@@ -989,10 +994,13 @@ function testPublicNames()
     checkNames(load(fullfile(d, 'field', 'ods_results.mat')), matField, 'ods_results.mat (field)');
 
     res = ods.runTransient(shockTest(), struct());
-    checkNames(res, {'acc', 'accEl', 'accRaw', 'accRel', 'baseline', 'disp', 'dispEl', 'dispRaw', 'dispRel', ...
-        'eventView', 'events', 'eventsRaw', 'eventsSvd', 'hp', 'lp', 'minSpacing', 'rigidR', 'svd', 'svdDirs', ...
-        'svdNoise', 'svdRank', 'svdRankAuto', 'svdS', 't', 'tableAcc', 'tableDisp', 'test', 'window'}, 'transient result');
-    checkNames(res.events, {'channel', 'index', 'normMm', 't'}, 'events');
+    checkNames(res, {'acc', 'accElastic', 'accRaw', 'accRel', 'baselineS', 'dispMm', 'dispElasticMm', 'dispRawMm', ...
+        'dispRelMm', 'eventView', 'events', 'eventsRaw', 'eventsSvd', 'highpassHz', 'lowpassHz', 'minSpacingS', ...
+        'rigidProjector', 'svdApplied', 'svdNDirections', 'svdNoise', 'svdRank', 'svdRankAuto', 'svdSingularValues', 't', ...
+        'tableAcc', 'tableDispMm', 'test', 'windowS', ...
+        'accEl', 'baseline', 'disp', 'dispEl', 'dispRaw', 'dispRel', 'hp', 'lp', 'minSpacing', 'rigidR', 'svd', 'svdDirs', ...
+        'svdS', 'tableDisp', 'window'}, 'transient result');   % last two lines: old names, through 0.7.x
+    checkNames(res.events, {'channel', 'sampleIndex', 'normMm', 't', 'index'}, 'events');
     ods.exportTransient(res, fullfile(d, 'shock'));
     checkNames(load(fullfile(d, 'shock', 'transient_results.mat')), {'acc', 'acc_elastic', 'acc_rel', 'baseline', ...
         'channel_dirs', 'channel_nodes', 'channels', 'control_channels', 'disp_elastic_mm', 'disp_mm', 'disp_rel_mm', ...
@@ -1000,8 +1008,94 @@ function testPublicNames()
         'reference_role', 'rigid_R', 'svd', 'svd_dirs', 'svd_noise', 'svd_rank', 'svd_rank_auto', 'svd_s', 't', ...
         't0', 't1', 'table_acc', 'table_disp_mm', 'units'}, 'transient_results.mat');
 
-    checkNames(ods.synthBoxModel(), {'K', 'M', 'baseIds', 'baseXyz', 'coords', 'lines', 'nodeIds', ...
-        'rigidCutoffHz', 'zetaElastic', 'zetaRigid'}, 'synthetic model');
+    checkNames(ods.synthBoxModel(), {'K', 'M', 'baseIds', 'baseXyz', 'nodeXyzM', 'lines', 'nodeIds', ...
+        'rigidCutoffHz', 'zetaElastic', 'zetaRigid', 'coords'}, 'synthetic model');   % coords: old name, through 0.7.x
+    proj = ods.nodeProjectors(test.nodeIds, test.channelNodes, test.channelDirs, test.responses);
+    checkNames(proj, {'nodeId', 'channelIdx', 'P', 'idx'}, 'node projectors');   % idx: old name, through 0.7.x
+end
+
+function testDeprecatedNames()
+    % Old public names keep working through 0.7.x (issue #35, DSR-MNT-10): each old option warns
+    % with ods:deprecated:<old> and gives the result of the new one; an old and its new option
+    % together is an error; result structs carry each old field beside the new one, equal to it;
+    % ods.integrateAccel warns and forwards. Python: tests/test_deprecated_names.py.
+    here = fileparts(mfilename('fullpath'));
+    data = fullfile(here, '..', '..', 'testdata', 'data');
+    test = ods.loadTest(fullfile(data, 'parity'));
+    opts = struct('df', 4, 'bandHz', [20 450]);
+    res = ods.runPipeline(test, opts);
+    [old, id] = withWarning(@() ods.runPipeline(test, struct('df', 4, 'band', [20 450])));
+    check(strcmp(id, 'ods:deprecated:band') && isequaln(old, res), ...
+        'runPipeline band: warns, same result (%s)', id);
+    checkFails(@() ods.runPipeline(test, struct('band', [20 450], 'bandHz', [20 450])), 'ods:deprecated:both');
+    checkOldFields(res, {'sp', 'spectra'; 'Tel', 'Telastic'; 'disp', 'dispMmPerUnit'; 'dispEl', 'dispElasticMmPerUnit'; ...
+        'rigidR', 'rigidProjector'; 'band', 'bandHz'; 'Gctrl', 'controlAsd'; 'ctrlScale', 'controlScale'}, 'spectral result');
+    checkOldFields(res.peaks, {'index', 'binIndex'; 'coh', 'cohWeighted'}, 'peaks');
+    checkOldFields(test, {'excitation', 'excitationAxis'}, 'test');
+    checkOldFields(ods.synthBoxModel(), {'coords', 'nodeXyzM'}, 'synthetic model');
+    checkOldFields(ods.nodeProjectors(test.nodeIds, test.channelNodes, test.channelDirs, test.responses), ...
+        {'idx', 'channelIdx'}, 'node projectors');
+    handBuilt = rmfield(test, 'excitationAxis');   % a test struct built before 0.7
+    [old, id] = withWarning(@() ods.runPipeline(handBuilt, opts));
+    check(strcmp(id, 'ods:deprecated:excitation') && isequaln(rmfield(old, 'test'), rmfield(res, 'test')), 'test.excitation alone: warns, same result');
+
+    shock = shockTest();
+    newOpts = struct('startS', 0.05, 'endS', 0.45, 'highpassHz', 10, 'lowpassHz', 400, 'baselineS', 0.02, ...
+        'minSpacingS', 0.02, 'svd', false);
+    ref = ods.runTransient(shock, newOpts);
+    renames = {'t0', 'startS'; 't1', 'endS'; 'hp', 'highpassHz'; 'lp', 'lowpassHz'; 'baseline', 'baselineS'; ...
+        'minSpacing', 'minSpacingS'};
+    for k = 1:size(renames, 1)
+        o = rmfield(newOpts, renames{k, 2});
+        o.(renames{k, 1}) = newOpts.(renames{k, 2});
+        [r, id] = withWarning(@() ods.runTransient(shock, o));
+        check(strcmp(id, ['ods:deprecated:' renames{k, 1}]) && isequaln(rmfield(r, 'test'), rmfield(ref, 'test')), ...
+            'runTransient %s: warns, same result (%s)', renames{k, 1}, id);
+    end
+    checkFails(@() ods.runTransient(shock, struct('hp', 10, 'highpassHz', 10)), 'ods:deprecated:both');
+    checkOldFields(ref, {'window', 'windowS'; 'hp', 'highpassHz'; 'lp', 'lowpassHz'; 'baseline', 'baselineS'; ...
+        'disp', 'dispMm'; 'dispRel', 'dispRelMm'; 'accEl', 'accElastic'; 'dispEl', 'dispElasticMm'; ...
+        'tableDisp', 'tableDispMm'; 'rigidR', 'rigidProjector'; 'minSpacing', 'minSpacingS'; 'svd', 'svdApplied'; ...
+        'svdDirs', 'svdNDirections'; 'svdS', 'svdSingularValues'; 'dispRaw', 'dispRawMm'}, 'transient result');
+    checkOldFields([ref.events, ref.eventsRaw, ref.eventsSvd], {'index', 'sampleIndex'}, 'events');
+    noEvents = ods.runTransient(shock, struct('nEvents', 0, 'svd', false));
+    noEvents = noEvents.events;   % an empty struct array
+    check(isempty(noEvents) && isfield(noEvents, 'index') && isfield(noEvents, 'sampleIndex'), 'empty events carry both names');
+
+    a = randn(512, 2);
+    [accNew, dispNew] = ods.filterAndIntegrate(a, 1024, 5, [], 'g', 0);
+    lastwarn('');
+    [accOld, dispOld] = ods.integrateAccel(a, 1024, 5, [], 'g', 0);
+    [~, id] = lastwarn();
+    check(strcmp(id, 'ods:deprecated:integrateAccel') && isequal(accOld, accNew) && isequal(dispOld, dispNew), ...
+        'integrateAccel: warns, forwards (%s)', id);
+end
+
+function [out, id] = withWarning(fn)
+    % Run fn, returning its output and the identifier of the last warning it issued.
+    lastwarn('');
+    out = fn();
+    [~, id] = lastwarn();
+end
+
+function checkFails(fn, expectedId)
+    try
+        fn();
+    catch err
+        check(strcmp(err.identifier, expectedId), 'expected error %s, got %s', expectedId, err.identifier);
+        return
+    end
+    error('ods:tests', 'expected error %s, got none', expectedId);
+end
+
+function checkOldFields(s, renames, what)
+    % Every element of struct array s carries each old field, equal to its new one.
+    for k = 1:size(renames, 1)
+        check(isfield(s, renames{k, 1}) && isfield(s, renames{k, 2}), '%s: fields %s and %s', what, renames{k, 1}, renames{k, 2});
+        for j = 1:numel(s)
+            check(isequal(s(j).(renames{k, 1}), s(j).(renames{k, 2})), '%s(%d).%s equals .%s', what, j, renames{k, 1}, renames{k, 2});
+        end
+    end
 end
 
 function checkNames(s, expected, what)

@@ -1,10 +1,13 @@
-function peakList = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, channelPower)
+function peakList = findPeaks(f, T, coh, bandHz, prominenceDb, minCoh, minSpacingHz, channelPower)
 %FINDPEAKS Pick ODS frequencies from the channel-norm of the absolute transmissibility.
-%   peakList = ods.findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingHz, channelPower)
+%   peakList = ods.findPeaks(f, T, coh, bandHz, prominenceDb, minCoh, minSpacingHz, channelPower)
 %     T, coh       : nf x k (response channels only)
+%     bandHz       : [min max] Hz; peaks outside it are dropped
 %     channelPower : optional nf x k per-channel power replacing |T|^2 in the indicator and the
 %                    coherence weights (field data passes the response ASDs); MPC still uses T
-%   Returns a struct array with fields index (1-based bin), f, indicatorDb, coh, mpc.
+%   Returns a struct array with fields binIndex (1-based bin), f (Hz), indicatorDb, cohWeighted
+%   (|T|^2-weighted coherence) and mpc. Through 0.7.x each peak also carries the old field names
+%   index and coh with the same values; they go in 0.8.0.
 %
 %   Absolute T is used deliberately: above an isolation frequency the unit is nearly
 %   still, so T - 1 sits at a flat ~-1 floor that buries elastic resonances. The
@@ -25,7 +28,7 @@ function peakList = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingH
         channelPower = abs(T) .^ 2;
     end
     indicatorDb = 20 * log10(max(sqrt(sum(channelPower, 2)), 1e-12));
-    inBand = f >= band(1) & f <= band(2);
+    inBand = f >= bandHz(1) & f <= bandHz(2);
     % Search the whole curve and keep in-band peaks afterwards (the inBand test below).
     % Masking out-of-band bins to -Inf would turn a band edge on a falling/rising slope
     % into a fake local maximum with infinite prominence.
@@ -38,13 +41,14 @@ function peakList = findPeaks(f, T, coh, band, prominenceDb, minCoh, minSpacingH
     peakBins = peakBins(prominences(x, peakBins) >= prominenceDb);
 
     weightedCoh = sum(channelPower .* coh, 2) ./ max(sum(channelPower, 2), 1e-30);
-    peakList = struct('index', {}, 'f', {}, 'indicatorDb', {}, 'coh', {}, 'mpc', {});
+    peakList = struct('binIndex', {}, 'f', {}, 'indicatorDb', {}, 'cohWeighted', {}, 'mpc', {});
     for binIndex = peakBins(:)'
         if inBand(binIndex) && weightedCoh(binIndex) >= minCoh
-            peakList(end + 1) = struct('index', binIndex, 'f', f(binIndex), 'indicatorDb', indicatorDb(binIndex), ...
-                'coh', weightedCoh(binIndex), 'mpc', ods.mpc(T(binIndex, :))); %#ok<AGROW>
+            peakList(end + 1) = struct('binIndex', binIndex, 'f', f(binIndex), 'indicatorDb', indicatorDb(binIndex), ...
+                'cohWeighted', weightedCoh(binIndex), 'mpc', ods.mpc(T(binIndex, :))); %#ok<AGROW>
         end
     end
+    peakList = ods.withOldFields(peakList, {'index', 'binIndex'; 'coh', 'cohWeighted'});   % old names, through 0.7.x
 end
 
 function pk = localMaxima(x)

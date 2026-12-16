@@ -14,28 +14,28 @@ function written = exportTransient(res, outDir, maxPoints)
     written = {};
 
     matVars = struct();
-    matVars.t = res.t; matVars.acc = res.acc; matVars.disp_mm = res.disp;
+    matVars.t = res.t; matVars.acc = res.acc; matVars.disp_mm = res.dispMm;
     if hasControl
-        matVars.acc_rel = res.accRel; matVars.disp_rel_mm = res.dispRel;
-        matVars.acc_elastic = res.accEl; matVars.disp_elastic_mm = res.dispEl;
-        matVars.table_acc = res.tableAcc; matVars.table_disp_mm = res.tableDisp;
-        matVars.rigid_R = res.rigidR; matVars.control_channels = test.controls;
+        matVars.acc_rel = res.accRel; matVars.disp_rel_mm = res.dispRelMm;
+        matVars.acc_elastic = res.accElastic; matVars.disp_elastic_mm = res.dispElasticMm;
+        matVars.table_acc = res.tableAcc; matVars.table_disp_mm = res.tableDispMm;
+        matVars.rigid_R = res.rigidProjector; matVars.control_channels = test.controls;
         matVars.reference_role = 'control';
     else
         matVars.reference_role = 'reference';
     end
     matVars.event_view = res.eventView;
-    matVars.event_index = [res.events.index];
+    matVars.event_index = [res.events.sampleIndex];
     matVars.event_t = [res.events.t];
     matVars.event_norm_mm = [res.events.normMm];
     matVars.event_channel = [res.events.channel];
-    matVars.hp = res.hp;
-    if isempty(res.lp), matVars.lp = NaN; else, matVars.lp = res.lp; end
-    matVars.baseline = res.baseline; matVars.t0 = res.window(1); matVars.t1 = res.window(2);
-    matVars.min_spacing = res.minSpacing; matVars.fs = test.fs; matVars.units = test.units;
+    matVars.hp = res.highpassHz;
+    if isempty(res.lowpassHz), matVars.lp = NaN; else, matVars.lp = res.lowpassHz; end
+    matVars.baseline = res.baselineS; matVars.t0 = res.windowS(1); matVars.t1 = res.windowS(2);
+    matVars.min_spacing = res.minSpacingS; matVars.fs = test.fs; matVars.units = test.units;
     if isfield(res, 'svdNoise')   % absent only in a hand-built res
-        matVars.svd = res.svd; matVars.svd_rank = res.svdRank; matVars.svd_rank_auto = res.svdRankAuto;
-        matVars.svd_dirs = res.svdDirs; matVars.svd_s = res.svdS; matVars.svd_noise = res.svdNoise;
+        matVars.svd = res.svdApplied; matVars.svd_rank = res.svdRank; matVars.svd_rank_auto = res.svdRankAuto;
+        matVars.svd_dirs = res.svdNDirections; matVars.svd_s = res.svdSingularValues; matVars.svd_noise = res.svdNoise;
     end
     matVars.channels = names; matVars.channel_nodes = test.channelNodes; matVars.channel_dirs = test.channelDirs;
     outPath = fullfile(outDir, 'transient_results.mat');
@@ -52,12 +52,12 @@ function written = exportTransient(res, outDir, maxPoints)
     fprintf(fid, '%s\n', strjoin(cellfun(@csvCell, header, 'UniformOutput', false), ','));
     for eventNumber = 1:numel(res.events)
         event = res.events(eventNumber);
-        sample = event.index;
+        sample = event.sampleIndex;
         for c = resp
             d = test.channelDirs(c, :);
-            vals = [res.acc(sample, c), res.disp(sample, c)];
+            vals = [res.acc(sample, c), res.dispMm(sample, c)];
             if hasControl
-                vals = [vals, res.accRel(sample, c), res.dispRel(sample, c), res.accEl(sample, c), res.dispEl(sample, c)]; %#ok<AGROW>
+                vals = [vals, res.accRel(sample, c), res.dispRelMm(sample, c), res.accElastic(sample, c), res.dispElasticMm(sample, c)]; %#ok<AGROW>
             end
             fprintf(fid, '%d,%.6f,%.6g,%s,%d,%g,%g,%g,%s\n', eventNumber, event.t, event.normMm, csvCell(names{c}), ...
                 test.channelNodes(c), d(1), d(2), d(3), strjoin(arrayfun(@(value) sprintf('%.6g', value), vals, 'UniformOutput', false), ','));
@@ -67,7 +67,7 @@ function written = exportTransient(res, outDir, maxPoints)
     written{end + 1} = outPath;
 
     displaySamples = ods.transientDisplayIndices(numel(res.t), allEvents(res), maxPoints);   % as the viewer
-    if hasControl, dispEventView = res.dispEl; else, dispEventView = res.disp; end
+    if hasControl, dispEventView = res.dispElasticMm; else, dispEventView = res.dispMm; end
     historyHeader = [{'t_s'}, cellfun(@(nm) sprintf('%s_%s_disp_mm', nm, res.eventView), names(resp), 'UniformOutput', false)];
     outPath = fullfile(outDir, 'transient_time_histories.csv');
     fid = fopen(outPath, 'w', 'n', 'UTF-8');

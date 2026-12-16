@@ -1,6 +1,6 @@
-function [acc, dispMm] = integrateAccel(accel, fs, highpassHz, lowpassHz, units, nBaseline)
-%INTEGRATEACCEL Filtered acceleration (input units) and displacement (mm) of N x k acceleration accel.
-%   [acc, dispMm] = ods.integrateAccel(accel, fs, highpassHz, lowpassHz, units, nBaseline)
+function [acc, dispMm] = filterAndIntegrate(accel, fs, highpassHz, lowpassHz, units, nBaseline)
+%FILTERANDINTEGRATE Filtered acceleration (input units) and displacement (mm) of N x k acceleration accel.
+%   [acc, dispMm] = ods.filterAndIntegrate(accel, fs, highpassHz, lowpassHz, units, nBaseline)
 %     highpassHz, lowpassHz : filter corners, Hz (lowpassHz [] for none), see ods.transientFilter
 %     units                 : 'g' (converted with g0) or anything else for m/s^2
 %     nBaseline             : > 0 subtracts each column's mean over its first nBaseline samples

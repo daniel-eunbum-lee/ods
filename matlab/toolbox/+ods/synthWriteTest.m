@@ -16,7 +16,7 @@ function synthWriteTest(outDir, model, sim)
     fid = fopen(fullfile(outDir, 'geometry.csv'), 'w');
     fprintf(fid, 'node,x,y,z,base\n');
     for i = 1:numel(model.nodeIds)
-        fprintf(fid, '%d,%.4f,%.4f,%.4f,0\n', model.nodeIds(i), model.coords(i, :));
+        fprintf(fid, '%d,%.4f,%.4f,%.4f,0\n', model.nodeIds(i), model.nodeXyzM(i, :));
     end
     for i = 1:numel(model.baseIds)
         fprintf(fid, '%d,%.4f,%.4f,%.4f,1\n', model.baseIds(i), model.baseXyz(i, :));

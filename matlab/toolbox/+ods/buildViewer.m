@@ -7,8 +7,8 @@ function outPath = buildViewer(res, outPath, viewerTitle)
 %   arrays stay arrays and the output is identical in MATLAB and Octave.
     if nargin < 3, viewerTitle = 'Shaker test'; end
     test = res.test;
-    spectra = res.sp;
-    inView = spectra.f >= res.band(1) * 0.8 & spectra.f <= res.band(2);
+    spectra = res.spectra;
+    inView = spectra.f >= res.bandHz(1) * 0.8 & spectra.f <= res.bandHz(2);
     binToDisplayIndex = zeros(size(spectra.f));
     binToDisplayIndex(inView) = 0:nnz(inView) - 1;      % JS uses 0-based bins
     nch = numel(test.channelNames);
@@ -26,18 +26,18 @@ function outPath = buildViewer(res, outPath, viewerTitle)
         excitation = zeros(1, 0);
     elseif severalControls   % rms of the combined control spectrum the controller held to the profile
         control0 = test.control - 1;
-        inputRms = sqrt(sum(res.Gctrl(2:end)) * (spectra.f(2) - spectra.f(1)));
-        excitation = test.excitation;
+        inputRms = sqrt(sum(res.controlAsd(2:end)) * (spectra.f(2) - spectra.f(1)));
+        excitation = test.excitationAxis;
     else
         control0 = test.control - 1;
-        inputRms = std(test.data(:, test.control), 1) / max(abs(test.channelDirs(test.control, :) * test.excitation(:)), 0.5);   % table rms
-        excitation = test.excitation;
+        inputRms = std(test.data(:, test.control), 1) / max(abs(test.channelDirs(test.control, :) * test.excitationAxis(:)), 0.5);   % table rms
+        excitation = test.excitationAxis;
     end
     metaJson = sprintf(['{"title":%s,"fs":%s,"df":%s,"nAvg":%d,"units":%s,"toSi":%s,' ...
         '"excitation":%s,"bandHz":%s,"control":%d,"reference":%d,"controls":%s,"controlScheme":%s,"inputRms":%s}'], ...
         jsonString(viewerTitle), jsonNumber(test.fs), jsonNumber(spectra.f(2) - spectra.f(1)), spectra.nAvg, ...
         jsonString(test.units), jsonNumber(toSi), ...
-        jsonArray(excitation, '%.6g'), jsonArray(res.band, '%.6g'), control0, test.reference - 1, ...
+        jsonArray(excitation, '%.6g'), jsonArray(res.bandHz, '%.6g'), control0, test.reference - 1, ...
         jsonArray(reshape(test.controls, 1, []) - 1, '%d'), jsonString(scheme), jsonNumber(inputRms));
 
     chParts = cell(1, nch);
@@ -61,14 +61,14 @@ function outPath = buildViewer(res, outPath, viewerTitle)
     projParts = cell(1, numel(proj));
     for j = 1:numel(proj)
         projParts{j} = sprintf('"%d":{"channelIdx":%s,"P":%s}', proj(j).nodeId, ...
-            jsonArray(proj(j).idx - 1, '%d'), jsonMatrix(round(proj(j).P * 1e8) / 1e8, '%.8g'));
+            jsonArray(proj(j).channelIdx - 1, '%d'), jsonMatrix(round(proj(j).P * 1e8) / 1e8, '%.8g'));
     end
 
     pkParts = {};
     for peak = res.peaks
-        if inView(peak.index)
-            pkParts{end + 1} = sprintf('{"bin":%d,"f":%s,"indicatorDb":%s,"coh":%s}', binToDisplayIndex(peak.index), ...
-                jsonNumber(peak.f), jsonNumber(peak.indicatorDb), jsonNumber(peak.coh)); %#ok<AGROW>
+        if inView(peak.binIndex)
+            pkParts{end + 1} = sprintf('{"bin":%d,"f":%s,"indicatorDb":%s,"coh":%s}', binToDisplayIndex(peak.binIndex), ...
+                jsonNumber(peak.f), jsonNumber(peak.indicatorDb), jsonNumber(peak.cohWeighted)); %#ok<AGROW>
         end
     end
 
@@ -82,11 +82,11 @@ function outPath = buildViewer(res, outPath, viewerTitle)
         ',"nodes":[' strjoin(nodeParts, ',') ']', ...
         ',"lines":[' strjoin(lineParts, ',') ']', ...
         ',"responses":' jsonArray(test.responses - 1, '%d'), ...
-        ',"rigidProjector":' jsonMatrix(round(res.rigidR * 1e8) / 1e8, '%.8g'), ...
+        ',"rigidProjector":' jsonMatrix(round(res.rigidProjector * 1e8) / 1e8, '%.8g'), ...
         ',"projectors":{' strjoin(projParts, ',') '}', ...
         ',"peaks":[' strjoin(pkParts, ',') ']'];
     if severalControls   % table motion per unit of controlled level, for the relative view and base nodes
-        json = [json ',"tableScale":' jsonArray(res.ctrlScale(inView), '%.6g')];
+        json = [json ',"tableScale":' jsonArray(res.controlScale(inView), '%.6g')];
     end
     if isempty(test.control)   % field data: peaks come from the response ASDs, so plot those
         json = [json ',"asd":' jsonMatrix(spectra.Gxx(inView, :).', '%.5g')];

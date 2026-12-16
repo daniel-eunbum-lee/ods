@@ -3,7 +3,7 @@ function written = exportResults(res, outDir)
 %   written = ods.exportResults(res, outDir) returns a cellstr of written paths.
     if ~exist(outDir, 'dir'), mkdir(outDir); end
     test = res.test;
-    spectra = res.sp;
+    spectra = res.spectra;
     names = test.channelNames;
     resp = test.responses;
     written = {};
@@ -18,33 +18,33 @@ function written = exportResults(res, outDir)
     % Relative / elastic arrays exist only with a control (shaker test); field data leaves them out.
     matVars = struct();
     matVars.f = spectra.f; matVars.T = spectra.T;
-    matVars.disp_mm_per_unit = res.disp;
+    matVars.disp_mm_per_unit = res.dispMmPerUnit;
     if hasControl
-        matVars.T_rel = res.Trel; matVars.T_elastic = res.Tel;
-        matVars.disp_elastic_mm_per_unit = res.dispEl; matVars.rigid_R = res.rigidR;
+        matVars.T_rel = res.Trel; matVars.T_elastic = res.Telastic;
+        matVars.disp_elastic_mm_per_unit = res.dispElasticMmPerUnit; matVars.rigid_R = res.rigidProjector;
         matVars.reference_role = 'control';
         matVars.control_channels = test.controls;   % 1-based, the phase reference is reference_channel
         matVars.control_scheme = test.controlScheme;
-        matVars.Gctrl = res.Gctrl; matVars.ctrl_scale = res.ctrlScale;
+        matVars.Gctrl = res.controlAsd; matVars.ctrl_scale = res.controlScale;
     else
         matVars.reference_role = 'reference';
     end
     matVars.reference_channel = test.reference;
     matVars.coherence = spectra.coh; matVars.Gbb = spectra.Gbb; matVars.Gxx = spectra.Gxx;
     matVars.channels = names; matVars.channel_nodes = test.channelNodes; matVars.channel_dirs = test.channelDirs;
-    peakBins = [res.peaks.index];
+    peakBins = [res.peaks.binIndex];
     matVars.peak_f = [res.peaks.f]; matVars.peak_index = peakBins;
-    matVars.peak_mpc_abs = [res.peaks.mpc]; matVars.peak_coh_weighted = [res.peaks.coh];
-    matVars.peak_shapes_mm_per_unit = res.disp(peakBins, :);
+    matVars.peak_mpc_abs = [res.peaks.mpc]; matVars.peak_coh_weighted = [res.peaks.cohWeighted];
+    matVars.peak_shapes_mm_per_unit = res.dispMmPerUnit(peakBins, :);
     if hasControl
-        matVars.peak_shapes_elastic_mm_per_unit = res.dispEl(peakBins, :);
+        matVars.peak_shapes_elastic_mm_per_unit = res.dispElasticMmPerUnit(peakBins, :);
     end
     matVars.nfft = spectra.nfft; matVars.n_avg = spectra.nAvg; matVars.fs = test.fs;
     outPath = fullfile(outDir, 'ods_results.mat');
     save(outPath, '-struct', 'matVars', '-v7');
     written{end + 1} = outPath;
 
-    upToFmax = spectra.f <= res.band(2);
+    upToFmax = spectra.f <= res.bandHz(2);
     f = spectra.f(upToFmax);
     asdUnit = [test.units '^2/Hz'];
 
@@ -60,7 +60,7 @@ function written = exportResults(res, outDir)
     asdCols = [f, spectra.Gxx(upToFmax, :)];
     if severalControls   % the combined control spectrum the controller held
         asdHead{end + 1} = ['control_' test.controlScheme '_' asdUnit];
-        asdCols = [asdCols, res.Gctrl(upToFmax)];
+        asdCols = [asdCols, res.controlAsd(upToFmax)];
     end
     writeTable(outPath, asdHead, asdCols);
     written{end + 1} = outPath;
@@ -79,14 +79,14 @@ function written = exportResults(res, outDir)
     magPhase = @(z) sprintf('%.6g,%.2f', abs(z), angle(z) * 180 / pi);
     for peakNumber = 1:numel(res.peaks)
         peak = res.peaks(peakNumber);
-        binIndex = peak.index;
+        binIndex = peak.binIndex;
         for c = resp
             d = test.channelDirs(c, :);
             if hasControl
                 vals = [magPhase(spectra.T(binIndex, c)) ',' magPhase(res.Trel(binIndex, c)) ',' ...
-                    magPhase(res.disp(binIndex, c)) ',' magPhase(res.dispEl(binIndex, c))];
+                    magPhase(res.dispMmPerUnit(binIndex, c)) ',' magPhase(res.dispElasticMmPerUnit(binIndex, c))];
             else
-                vals = [magPhase(spectra.T(binIndex, c)) ',' magPhase(res.disp(binIndex, c))];
+                vals = [magPhase(spectra.T(binIndex, c)) ',' magPhase(res.dispMmPerUnit(binIndex, c))];
             end
             fprintf(fid, '%d,%.3f,%.3f,%s,%d,%g,%g,%g,%s,%.4f\n', peakNumber, peak.f, peak.mpc, csvCell(names{c}), ...
                 test.channelNodes(c), d(1), d(2), d(3), vals, spectra.coh(binIndex, c));
