@@ -175,10 +175,14 @@ def export_results(res: SpectralResults, out_dir: Path) -> list[Path]:
             T_rel=res.T_rel,
             T_elastic=res.T_elastic,
             disp_elastic_mm_per_unit=res.disp_elastic_mm_per_unit,
-            rigid_R=res.rigid_projector,
+            rigid_projector=res.rigid_projector,
             peak_shapes_elastic_mm_per_unit=res.disp_elastic_mm_per_unit[peak_bins],
             control_channels=test.controls,
             control_scheme=test.control_scheme or "single",
+            control_asd=res.control_asd,
+            control_scale=res.control_scale,
+            # Old key names, with the same values, through 0.7.x (issue #35, D-19)
+            rigid_R=res.rigid_projector,
             Gctrl=res.control_asd,
             ctrl_scale=res.control_scale,
         )

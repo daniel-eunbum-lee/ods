@@ -5,6 +5,8 @@ function written = exportTransient(res, outDir, maxPoints)
 %   transient_results.mat holds everything under the Python NPZ names (event_index is 1-based);
 %   transient_events.csv lists every response channel at each event in each view;
 %   transient_time_histories.csv is the event-view displacement, decimated as the viewer.
+%   Through 0.7.x the MAT file also carries the old key names (hp, lp, baseline, t0, t1,
+%   min_spacing, svd, svd_dirs, svd_s, rigid_R) with the same values; they go in 0.8.0.
     if nargin < 3 || isempty(maxPoints), maxPoints = 4000; end
     if ~exist(outDir, 'dir'), mkdir(outDir); end
     test = res.test;
@@ -19,7 +21,8 @@ function written = exportTransient(res, outDir, maxPoints)
         matVars.acc_rel = res.accRel; matVars.disp_rel_mm = res.dispRelMm;
         matVars.acc_elastic = res.accElastic; matVars.disp_elastic_mm = res.dispElasticMm;
         matVars.table_acc = res.tableAcc; matVars.table_disp_mm = res.tableDispMm;
-        matVars.rigid_R = res.rigidProjector; matVars.control_channels = test.controls;
+        matVars.rigid_projector = res.rigidProjector; matVars.control_channels = test.controls;
+        matVars.rigid_R = res.rigidProjector;   % old key name, through 0.7.x (issue #35, D-19)
         matVars.reference_role = 'control';
     else
         matVars.reference_role = 'reference';
@@ -29,13 +32,18 @@ function written = exportTransient(res, outDir, maxPoints)
     matVars.event_t = [res.events.t];
     matVars.event_norm_mm = [res.events.normMm];
     matVars.event_channel = [res.events.channel];
-    matVars.hp = res.highpassHz;
-    if isempty(res.lowpassHz), matVars.lp = NaN; else, matVars.lp = res.lowpassHz; end
-    matVars.baseline = res.baselineS; matVars.t0 = res.windowS(1); matVars.t1 = res.windowS(2);
-    matVars.min_spacing = res.minSpacingS; matVars.fs = test.fs; matVars.units = test.units;
+    matVars.highpass_hz = res.highpassHz;
+    if isempty(res.lowpassHz), matVars.lowpass_hz = NaN; else, matVars.lowpass_hz = res.lowpassHz; end
+    matVars.baseline_s = res.baselineS; matVars.start_s = res.windowS(1); matVars.end_s = res.windowS(2);
+    matVars.min_spacing_s = res.minSpacingS; matVars.fs = test.fs; matVars.units = test.units;
+    % Old key names, with the same values, through 0.7.x (issue #35, D-19)
+    matVars.hp = matVars.highpass_hz; matVars.lp = matVars.lowpass_hz; matVars.baseline = matVars.baseline_s;
+    matVars.t0 = matVars.start_s; matVars.t1 = matVars.end_s; matVars.min_spacing = matVars.min_spacing_s;
     if isfield(res, 'svdNoise')   % absent only in a hand-built res
-        matVars.svd = res.svdApplied; matVars.svd_rank = res.svdRank; matVars.svd_rank_auto = res.svdRankAuto;
-        matVars.svd_dirs = res.svdNDirections; matVars.svd_s = res.svdSingularValues; matVars.svd_noise = res.svdNoise;
+        matVars.svd_applied = res.svdApplied; matVars.svd_rank = res.svdRank; matVars.svd_rank_auto = res.svdRankAuto;
+        matVars.svd_n_directions = res.svdNDirections; matVars.svd_singular_values = res.svdSingularValues;
+        matVars.svd_noise = res.svdNoise;
+        matVars.svd = res.svdApplied; matVars.svd_dirs = res.svdNDirections; matVars.svd_s = res.svdSingularValues;   % old key names
     end
     matVars.channels = names; matVars.channel_nodes = test.channelNodes; matVars.channel_dirs = test.channelDirs;
     outPath = fullfile(outDir, 'transient_results.mat');

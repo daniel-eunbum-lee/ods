@@ -298,7 +298,7 @@ function testReferenceRole()
     files = ods.exportResults(res, fullfile(d, 'out'));
     check(numel(files) == 5, 'export file count');
     r = load(fullfile(d, 'out', 'ods_results.mat'));
-    check(~isfield(r, 'T_rel') && ~isfield(r, 'rigid_R') && strcmp(r.reference_role, 'reference'), ...
+    check(~isfield(r, 'T_rel') && ~isfield(r, 'rigid_projector') && ~isfield(r, 'rigid_R') && strcmp(r.reference_role, 'reference'), ...
         'field export leaves out relative / elastic');
     txt = ods.readText(fullfile(d, 'out', 'ods_peaks.csv'));
     lines = regexp(txt, '\n', 'split');
@@ -384,7 +384,7 @@ function testMultiControl()
     r = load(fullfile(d, 'out', 'ods_results.mat'));
     check(strcmp(r.control_scheme, 'max') && isequal(r.control_channels(:)', test.controls) && ...
         r.reference_channel == test.control, 'export: controls, scheme, phase reference');
-    check(isequal(r.Gctrl, res.controlAsd) && isequal(r.ctrl_scale, res.controlScale), 'export: Gctrl, ctrl_scale');
+    check(isequal(r.control_asd, res.controlAsd) && isequal(r.control_scale, res.controlScale), 'export: control_asd, control_scale');
     asdHead = regexp(ods.readText(fullfile(d, 'out', 'asd.csv')), '\n', 'split');
     check(~isempty(regexp(asdHead{1}, ',control_max_g\^2/Hz$', 'once')), 'asd.csv control column: %s', asdHead{1});
     html = ods.readText(ods.buildViewer(res, fullfile(d, 'out', 'v.html'), 'multi'));
@@ -833,7 +833,7 @@ function testTransientSvd()
     cleaner = onCleanup(@() rmdir(d, 's'));
     ods.exportTransient(on, d);
     m = load(fullfile(d, 'transient_results.mat'));
-    check(m.svd && m.svd_rank == on.svdRank && m.svd_dirs == on.svdNDirections, 'svd fields saved');
+    check(m.svd_applied && m.svd_rank == on.svdRank && m.svd_n_directions == on.svdNDirections, 'svd fields saved');
     checkClose(m.svd_noise, N, 0, 0, 'noise matrix saved');
     html = ods.readText(ods.buildTransientViewer(off, fullfile(d, 'v.html')));
     check(~isempty(strfind(html, '"svd":false')) && ~isempty(strfind(html, '"svdNoise":[[')) ...
@@ -983,8 +983,9 @@ function testPublicNames()
     matField = {'Gbb', 'Gxx', 'T', 'channel_dirs', 'channel_nodes', 'channels', 'coherence', 'disp_mm_per_unit', ...
         'f', 'fs', 'n_avg', 'nfft', 'peak_coh_weighted', 'peak_f', 'peak_index', 'peak_mpc_abs', ...
         'peak_shapes_mm_per_unit', 'reference_channel', 'reference_role'};
-    matControl = [matField, {'Gctrl', 'T_elastic', 'T_rel', 'control_channels', 'control_scheme', 'ctrl_scale', ...
-        'disp_elastic_mm_per_unit', 'peak_shapes_elastic_mm_per_unit', 'rigid_R'}];
+    matControl = [matField, {'control_asd', 'T_elastic', 'T_rel', 'control_channels', 'control_scheme', 'control_scale', ...
+        'disp_elastic_mm_per_unit', 'peak_shapes_elastic_mm_per_unit', 'rigid_projector', ...
+        'Gctrl', 'ctrl_scale', 'rigid_R'}];   % last line: old key names, through 0.7.x
     ods.exportResults(res, fullfile(d, 'control'));
     checkNames(load(fullfile(d, 'control', 'ods_results.mat')), matControl, 'ods_results.mat (control)');
 
@@ -1002,11 +1003,13 @@ function testPublicNames()
         'svdS', 'tableDisp', 'window'}, 'transient result');   % last two lines: old names, through 0.7.x
     checkNames(res.events, {'channel', 'sampleIndex', 'normMm', 't', 'index'}, 'events');
     ods.exportTransient(res, fullfile(d, 'shock'));
-    checkNames(load(fullfile(d, 'shock', 'transient_results.mat')), {'acc', 'acc_elastic', 'acc_rel', 'baseline', ...
+    checkNames(load(fullfile(d, 'shock', 'transient_results.mat')), {'acc', 'acc_elastic', 'acc_rel', 'baseline_s', ...
         'channel_dirs', 'channel_nodes', 'channels', 'control_channels', 'disp_elastic_mm', 'disp_mm', 'disp_rel_mm', ...
-        'event_channel', 'event_index', 'event_norm_mm', 'event_t', 'event_view', 'fs', 'hp', 'lp', 'min_spacing', ...
-        'reference_role', 'rigid_R', 'svd', 'svd_dirs', 'svd_noise', 'svd_rank', 'svd_rank_auto', 'svd_s', 't', ...
-        't0', 't1', 'table_acc', 'table_disp_mm', 'units'}, 'transient_results.mat');
+        'event_channel', 'event_index', 'event_norm_mm', 'event_t', 'event_view', 'fs', 'highpass_hz', 'lowpass_hz', ...
+        'min_spacing_s', 'reference_role', 'rigid_projector', 'svd_applied', 'svd_n_directions', 'svd_noise', 'svd_rank', ...
+        'svd_rank_auto', 'svd_singular_values', 't', 'start_s', 'end_s', 'table_acc', 'table_disp_mm', 'units', ...
+        'baseline', 'hp', 'lp', 'min_spacing', 'rigid_R', 'svd', 'svd_dirs', 'svd_s', 't0', 't1'}, ...
+        'transient_results.mat');   % last key line: old names, through 0.7.x
 
     checkNames(ods.synthBoxModel(), {'K', 'M', 'baseIds', 'baseXyz', 'nodeXyzM', 'lines', 'nodeIds', ...
         'rigidCutoffHz', 'zetaElastic', 'zetaRigid', 'coords'}, 'synthetic model');   % coords: old name, through 0.7.x
@@ -1017,8 +1020,8 @@ end
 function testDeprecatedNames()
     % Old public names keep working through 0.7.x (issue #35, DSR-MNT-10): each old option warns
     % with ods:deprecated:<old> and gives the result of the new one; an old and its new option
-    % together is an error; result structs carry each old field beside the new one, equal to it;
-    % ods.integrateAccel warns and forwards. Python: tests/test_deprecated_names.py.
+    % together is an error; result structs and MAT files carry each old field or key beside the
+    % new one, equal to it; ods.integrateAccel warns and forwards. Python: tests/test_deprecated_names.py.
     here = fileparts(mfilename('fullpath'));
     data = fullfile(here, '..', '..', 'testdata', 'data');
     test = ods.loadTest(fullfile(data, 'parity'));
@@ -1061,6 +1064,17 @@ function testDeprecatedNames()
     noEvents = ods.runTransient(shock, struct('nEvents', 0, 'svd', false));
     noEvents = noEvents.events;   % an empty struct array
     check(isempty(noEvents) && isfield(noEvents, 'index') && isfield(noEvents, 'sampleIndex'), 'empty events carry both names');
+
+    % MAT files carry each renamed key under its old name too, with the same value (D-19)
+    d = tempname();
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    ods.exportResults(res, fullfile(d, 'spectral'));
+    checkOldFields(load(fullfile(d, 'spectral', 'ods_results.mat')), {'rigid_R', 'rigid_projector'; 'Gctrl', 'control_asd'; ...
+        'ctrl_scale', 'control_scale'}, 'ods_results.mat');
+    ods.exportTransient(ref, fullfile(d, 'transient'));
+    checkOldFields(load(fullfile(d, 'transient', 'transient_results.mat')), {'hp', 'highpass_hz'; 'lp', 'lowpass_hz'; ...
+        'baseline', 'baseline_s'; 't0', 'start_s'; 't1', 'end_s'; 'min_spacing', 'min_spacing_s'; 'svd', 'svd_applied'; ...
+        'svd_dirs', 'svd_n_directions'; 'svd_s', 'svd_singular_values'; 'rigid_R', 'rigid_projector'}, 'transient_results.mat');
 
     a = randn(512, 2);
     [accNew, dispNew] = ods.filterAndIntegrate(a, 1024, 5, [], 'g', 0);

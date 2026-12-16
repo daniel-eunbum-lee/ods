@@ -2,12 +2,15 @@
 
 Each renamed keyword, result field, class and function of the documented API
 (docs/se/rename-inventory.md §2 to §4) still works under its old name, warns with a message naming
-the new one, and gives exactly what the new name gives. The old names go in 0.8.0.
+the new one, and gives exactly what the new name gives. So does each renamed command-line option
+(it warns on stderr), and the NPZ files carry each renamed key under its old name too, with the
+same values. The old names go in 0.8.0.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import shutil
 import warnings
 
 import numpy as np
@@ -15,11 +18,12 @@ import pytest
 from test_transient import shock  # noqa: F401  (fixture: a shock test folder and its simulation)
 
 import ods.pipeline as pipeline
+from ods.__main__ import _build_parser, main
 from ods.io import load_test
 from ods.pipeline import SpectralResults, export_results, run
 from ods.shapes import Peak
 from ods.synth import build_box_model, simulate, write_test
-from ods.transient import Event, TransientResults, run_transient
+from ods.transient import Event, TransientResults, export_transient, run_transient
 
 SPECTRAL_FIELDS = {
     "T_el": "T_elastic", "disp": "disp_mm_per_unit", "disp_el": "disp_elastic_mm_per_unit", "rigid_R": "rigid_projector",
@@ -36,6 +40,23 @@ EVENT_FIELDS = {"index": "sample_index"}
 TRANSIENT_KWARGS = {
     "t0": ("start_s", 0.05), "t1": ("end_s", 0.6), "hp": ("highpass_hz", 10.0), "lp": ("lowpass_hz", 400.0),
     "baseline": ("baseline_s", 0.02), "min_spacing": ("min_spacing_s", 0.02),
+}  # fmt: skip
+CLI_OPTIONS = {  # command: {old spelling: (new spelling, a value other than the default)}
+    "synth": {"--duration": ("--duration-s", "2"), "--peak": ("--peak-g", "30")},
+    "run": {"--fmin": ("--fmin-hz", "30"), "--fmax": ("--fmax-hz", "400"), "--prominence": ("--prominence-db", "4")},
+    "transient": {
+        "--t0": ("--start-s", "0.05"), "--t1": ("--end-s", "0.6"), "--hp": ("--highpass-hz", "10"), "--lp": ("--lowpass-hz", "400"),
+        "--baseline": ("--baseline-s", "0.02"), "--min-spacing": ("--min-spacing-s", "0.02"),
+    },
+}  # fmt: skip
+CLI_CASES = [(command, old, new, value) for command, options in CLI_OPTIONS.items() for old, (new, value) in options.items()]
+NPZ_KEYS = {  # file: {old key: new key}
+    "ods_results.npz": {"rigid_R": "rigid_projector", "Gctrl": "control_asd", "ctrl_scale": "control_scale"},
+    "transient_results.npz": {
+        "hp": "highpass_hz", "lp": "lowpass_hz", "baseline": "baseline_s", "t0": "start_s", "t1": "end_s",
+        "min_spacing": "min_spacing_s", "svd": "svd_applied", "svd_dirs": "svd_n_directions", "svd_s": "svd_singular_values",
+        "rigid_R": "rigid_projector",
+    },
 }  # fmt: skip
 
 
@@ -174,3 +195,62 @@ def test_old_and_new_keyword_together_is_an_error(shaker, call, old, new):
     value = (20.0, 2000.0) if old == "band" else 10.0
     with pytest.raises(TypeError, match=rf"{call}\(\) got both {old}= \(deprecated\) and {new}="):
         fn(shaker, **{old: value, new: value})
+
+
+def _parse(command: str, *options: str) -> dict:
+    """The settings ``ods <command> ... <options>`` parses to (the test folder is not read)."""
+    argv = [command] + ([] if command == "synth" else ["test_dir"]) + list(options)
+    settings = vars(_build_parser().parse_args(argv))
+    settings.pop("_spelling_given", None)  # bookkeeping of which spelling was used
+    return settings
+
+
+@pytest.mark.parametrize(("command", "old", "new", "value"), CLI_CASES)
+def test_old_cli_option_warns_and_sets_the_new_option(capsys, command, old, new, value):
+    new_settings = _parse(command, new, value)
+    assert capsys.readouterr().err == ""
+    old_settings = _parse(command, old, value)
+    assert capsys.readouterr().err == f"ods: warning: {old} is deprecated and will be removed in 0.8.0; use {new}\n"
+    assert old_settings == new_settings
+    assert new_settings[new.lstrip("-").replace("-", "_")] == float(value)  # the option was set, not left at its default
+
+
+@pytest.mark.parametrize("options", [["--hp", "10", "--highpass-hz", "10"], ["--highpass-hz", "10", "--hp", "10"]])
+def test_old_and_new_cli_option_together_is_an_error(capsys, options):
+    with pytest.raises(SystemExit) as exit_info:
+        _parse("transient", *options)
+    assert exit_info.value.code == 2
+    assert "give --highpass-hz or its deprecated old name --hp, not both" in capsys.readouterr().err
+    assert _parse("transient", "--highpass-hz", "1", "--highpass-hz", "2")["highpass_hz"] == 2.0  # repeating one spelling: the last wins
+
+
+def test_old_cli_options_give_the_same_outputs(shock, tmp_path, capsys):  # noqa: F811
+    common = ["transient", str(shock[0]), "--n-events", "3", "--max-points", "500"]
+    main(common + ["--out", str(tmp_path / "new"), "--start-s", "0.05", "--end-s", "0.6", "--highpass-hz", "10"])
+    main(common + ["--out", str(tmp_path / "old"), "--t0", "0.05", "--t1", "0.6", "--hp", "10"])
+    capsys.readouterr()
+    new, old = np.load(tmp_path / "new" / "transient_results.npz"), np.load(tmp_path / "old" / "transient_results.npz")
+    assert new.files == old.files
+    for key in new.files:
+        np.testing.assert_array_equal(old[key], new[key])
+    for name in ("transient_events.csv", "transient_time_histories.csv"):
+        assert (tmp_path / "old" / name).read_bytes() == (tmp_path / "new" / name).read_bytes()
+
+
+def test_old_npz_keys_hold_the_new_keys_values(spectral, transient, tmp_path):
+    export_results(spectral, tmp_path)
+    export_transient(transient, tmp_path)
+    for file_name, keys in NPZ_KEYS.items():
+        saved = np.load(tmp_path / file_name)
+        for old, new in keys.items():
+            np.testing.assert_array_equal(saved[old], saved[new], err_msg=f"{file_name}: {old} vs {new}")
+
+
+def test_shock_truth_keeps_u_rel_and_a_truth_file_with_only_u_rel_still_compares(shock, tmp_path, capsys):  # noqa: F811
+    truth = np.load(shock[0] / "truth.npz")
+    np.testing.assert_array_equal(truth["u_rel"], truth["disp_rel_mm"])
+    folder = tmp_path / "written-before-0.7"
+    shutil.copytree(shock[0], folder)
+    np.savez_compressed(folder / "truth.npz", **{key: truth[key] for key in truth.files if key != "disp_rel_mm"})
+    main(["transient", str(folder), "--out", str(tmp_path / "o"), "--n-events", "2", "--max-points", "500"])
+    assert "MAC el" in capsys.readouterr().out
