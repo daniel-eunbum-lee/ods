@@ -152,8 +152,3 @@ def node_projectors(
         if channel_idx.size:
             projectors[int(node_id)] = (channel_idx, np.linalg.pinv(channel_dirs[channel_idx], rcond=1e-6))
     return projectors
-
-
-def node_shape(shape: np.ndarray, projectors: dict[int, tuple[np.ndarray, np.ndarray]]) -> dict[int, np.ndarray]:
-    """Channel shape vector (nch,) -> complex xyz vector per measured node."""
-    return {nid: P @ shape[idx] for nid, (idx, P) in projectors.items()}
