@@ -59,7 +59,7 @@ def test_fewer_channel_names_than_data_columns_is_rejected(good, tmp_path):
         load_test(_variant(good, tmp_path, edit))
 
 
-@pytest.mark.parametrize("fs", [0, -5, "fast", float("nan")])
+@pytest.mark.parametrize("fs", [0, -5, "fast", float("nan"), "1024", True, [1024, 2048]])
 def test_bad_sample_rate_is_rejected(good, tmp_path, fs):
     # json.dumps writes NaN as the bare token NaN, which json.loads reads back as nan
     with pytest.raises(ValueError, match="fs"):

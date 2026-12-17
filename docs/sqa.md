@@ -112,7 +112,7 @@ was wrong and what results it could have affected (for example PR #13, a control
 - MATLAB results (JUnit, coverage; for Octave only the log) are uploaded as separate CI artifacts (`matlab-report`, `matlab-octave-report`, 90 days) but are not part of the release evidence bundle, because `release-evidence.yml` reuses only `tests.yml`. The same reports can be produced on any machine with `run_all_tests` (see `matlab/README.md`).
 - `ruff format` is not enforced (it would reformat 5 files), and `zip()` without `strict=` is
   allowed (8 places): both are left for separate changes.
-- The MATLAB loader does not yet have the R13 checks (NaN or infinite samples, a non-positive `fs`, a channel-count mismatch, a non-positive `df`): such input runs in MATLAB and gives meaningless results instead of an error. Python rejects it. The checks are required (D-05, DSR-CHK-07).
+- The MATLAB loader has had the R13 checks since D-05 (DSR-CHK-07): NaN or infinite samples, a bad `fs`, a channel-count mismatch or no samples, a bad `df`, a constant reference, a missing folder; and it refuses links leading outside the folder (DSR-SAFE-02, D-40) and repeated MAT variables (DSR-SAFE-04), as Python does. Making a link needs developer mode on Windows, so the link tests run on Linux only. In a CSV time file MATLAB checks the first and last data rows for the right number of values; a short row or an empty field elsewhere is read as 0 by MATLAB's `dlmread`, where Python refuses the file.
 - No independent code review (single maintainer).
 - Time-domain ODS: no validation against measured shock data, and the MATLAB toolbox has no shock
   generator (`ods synth --shock` is Python-only; the MATLAB suite uses the `parity-shock` data).

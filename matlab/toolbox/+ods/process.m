@@ -2,13 +2,14 @@ function res = process(testDir, outDir, opts)
 %PROCESS One call from a test folder to all outputs (MATLAB twin of `ods run`).
 %   res = ods.process(testDir)                       % outputs to ./outputs
 %   res = ods.process(testDir, outDir, opts)
-%   opts fields (all optional): df, bandHz, prominenceDb, minCoh (see runPipeline), title.
+%   opts fields (all optional): df, bandHz, prominenceDb, minCoh (see runPipeline), title,
+%   allowOutsideLinks (see loadTest).
 %   Writes ods_results.mat, transmissibility/coherence/asd/ods_peaks CSVs and
 %   ods_viewer.html; prints a summary, and a truth comparison if truth.mat exists.
     if nargin < 2 || isempty(outDir), outDir = 'outputs'; end
     if nargin < 3, opts = struct(); end
     tic;
-    test = ods.loadTest(testDir);
+    [test, inFolder] = ods.loadTest(testDir, opts);
     res = ods.runPipeline(test, opts);
     files = ods.exportResults(res, outDir);
     [~, name] = fileparts(regexprep(char(testDir), '[\\/]+$', ''));   % trailing separator would give ''
@@ -27,6 +28,7 @@ function res = process(testDir, outDir, opts)
     fprintf('  wrote %s\n', files{:});
     truthPath = fullfile(testDir, 'truth.mat');
     if exist(truthPath, 'file')
+        truthPath = inFolder('truth.mat');
         ods.compareTruth(res, truthPath);
     end
 end

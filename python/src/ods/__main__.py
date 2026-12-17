@@ -127,7 +127,7 @@ def _compare_truth(res, truth_path: Path) -> None:
 
 def _cmd_run(args: argparse.Namespace) -> None:
     start_time = time.perf_counter()
-    test = load_test(args.test_dir)
+    test = load_test(args.test_dir, allow_outside_links=args.allow_outside_links)
     res = run(test, df=args.df, band_hz=(args.fmin_hz, args.fmax_hz), prominence_db=args.prominence_db, min_coh=args.min_coh)
     out = Path(args.out)
     files = export_results(res, out)
@@ -142,7 +142,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
     print(f"{len(res.peaks)} peaks: " + ", ".join(f"{p.f:.1f}" for p in res.peaks) + " Hz")
     for written in files + [viewer]:
         print(f"  wrote {written}")
-    truth_path = _in_folder(Path(args.test_dir), "truth.npz")
+    truth_path = _in_folder(Path(args.test_dir), "truth.npz", args.allow_outside_links)
     if truth_path.exists():
         _compare_truth(res, truth_path)
 
@@ -191,7 +191,7 @@ def _cmd_transient(args: argparse.Namespace) -> None:
     if args.max_points < 2:
         raise ValueError(f"--max-points must be >= 2, got {args.max_points}")
     start_time = time.perf_counter()
-    test = load_test(args.test_dir)
+    test = load_test(args.test_dir, allow_outside_links=args.allow_outside_links)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         res = run_transient(
@@ -230,7 +230,7 @@ def _cmd_transient(args: argparse.Namespace) -> None:
     print(f"{len(res.events)} events ({res.event_view} displacement): " + ", ".join(f"{e.t:.4f} s ({e.norm_mm:.3g} mm)" for e in res.events))
     for written in files + [viewer]:
         print(f"  wrote {written}")
-    truth_path = _in_folder(Path(args.test_dir), "truth.npz")
+    truth_path = _in_folder(Path(args.test_dir), "truth.npz", args.allow_outside_links)
     if truth_path.exists():
         _compare_shock_truth(res, truth_path)
 
@@ -263,6 +263,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--min-coh", type=float, default=0.5, help="lowest power-weighted coherence, 0 to 1, for a peak to be kept (default: 0.5)"
     )
     run_parser.add_argument("--title", default=None, help="heading shown in the viewer (default: the test folder name)")
+    run_parser.add_argument(
+        "--allow-outside-links",
+        action="store_true",
+        help="accept input files that are links to files outside the test folder, such as a large time file kept elsewhere "
+        "(default: refuse them, since a folder from someone else could link to any file)",
+    )
     run_parser.set_defaults(func=_cmd_run)
 
     transient_parser = subparsers.add_parser("transient", help="time-domain ODS of a shock or other transient")
@@ -299,6 +305,12 @@ def _build_parser() -> argparse.ArgumentParser:
     transient_parser.add_argument("--svd-rank", type=int, default=None, help="directions the SVD keeps (default: automatic, Gavish-Donoho threshold)")
     transient_parser.add_argument("--max-points", type=int, default=4000, help="time samples kept in the viewer and time-history CSV (default: 4000)")
     transient_parser.add_argument("--title", default=None, help="heading shown in the viewer (default: the test folder name)")
+    transient_parser.add_argument(
+        "--allow-outside-links",
+        action="store_true",
+        help="accept input files that are links to files outside the test folder, such as a large time file kept elsewhere "
+        "(default: refuse them, since a folder from someone else could link to any file)",
+    )
     transient_parser.set_defaults(func=_cmd_transient)
     return parser
 

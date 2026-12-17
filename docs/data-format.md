@@ -2,7 +2,7 @@
 
 One folder holds **one synchronized run** (one test axis). File names are fixed except for the time file, which `test.json` names. A ready-to-edit set is in [`examples/template/`](../examples/template/).
 
-The Python tool refuses any of these files (and `truth.npz`) if it is a link that leads outside the folder, so a symlinked shared `geometry.csv` kept elsewhere must be copied into the folder instead.
+`ods` refuses any of these files (and `truth.npz` / `truth.mat`) if it is a link that leads outside the folder, because a test folder may come from someone else. For your own folder, for example with a large time file kept on another drive and linked in, allow such links with `--allow-outside-links` (`ods run`, `ods transient`), `load_test(folder, allow_outside_links=True)` in Python, or `opts.allowOutsideLinks = true` in MATLAB (`ods.loadTest`, `ods.process`, `ods.processTransient`). Links that stay inside the folder are always accepted.
 
 | File | Required | Purpose |
 |---|---|---|
@@ -29,7 +29,7 @@ The same folder serves both the spectral ODS (`ods run`) and the time-domain ODS
 | `excitation_axis` | the control channel's direction (with several controls: the phase-reference control's, by default the first control column) | `"X"`, `"Y"` or `"Z"` (optionally signed, e.g. `"-Z"`), in global axes. Set it whenever the control isn't mounted along a global axis, so a tilted control is corrected, and always with several controls: if the first control is mounted `-Z`, the default axis would be −Z and flip the sign of every T (see [method.md](method.md#2-three-views-of-the-motion)). Any other value is an error. Field data (`role=reference`) has no table and no input axis: leave it out or set it to `null` |
 | `control_scheme` | none (required with several controls) | `"average"` or `"max"`: how the vibration controller combined several `role=control` channels, line by line. T is then per unit of that combined control level (see [method.md](method.md#7-several-control-channels)). Allowed but without effect with one control; not allowed for field data |
 | `control_reference` | the first control column in the time file | Name of the `role=control` channel that sets the phase (the H1 reference) when there are several. Not allowed for field data |
-| `time_file` | first of `time.npz`, `time.mat`, `time.csv` that exists (MATLAB: `time.mat`, `time.csv`) | A relative path inside the test folder, subfolders allowed (`raw/run3.csv`), ending in `.npz` (Python only), `.mat` or `.csv`. Absolute paths, network (UNC) paths, `..`, Windows device names (`NUL`, `CON`, `COM1`, …) and (Python) links that lead outside the folder are rejected, because a test folder may come from someone else |
+| `time_file` | first of `time.npz`, `time.mat`, `time.csv` that exists (MATLAB: `time.mat`, `time.csv`) | A relative path inside the test folder, subfolders allowed (`raw/run3.csv`), ending in `.npz` (Python only), `.mat` or `.csv`. Absolute paths, network (UNC) paths, `..`, Windows device names (`NUL`, `CON`, `COM1`, …) and links that lead outside the folder (unless allowed, see above) are rejected, because a test folder may come from someone else |
 
 ## Time histories
 
@@ -123,16 +123,16 @@ These are display-only edges. Lines can include `base` nodes, for example to dra
 | `excitation_axis applies only to a shaker test` | `excitation_axis` is set with a `reference` and no `control`. Remove it or set it to `null` |
 | `Bad direction '...'` | Not `±X/Y/Z` and not three numbers |
 | `Sample rate unknown` | No `fs` anywhere and no `time` column (or a `time` column that does not increase) |
-| `Sample rate fs must be a positive number` / `must be a number` | (Python) `fs` is zero, negative, not finite or not a number |
-| `N channel names but data has shape ...` | (Python) The time file has a different number of columns than channel names, or no samples |
-| `NaN or infinite samples in channel(s) [...]` | (Python) A time record contains NaN or inf; the named channels need fixing or trimming |
-| `Control channel '...' is constant` / `Reference channel '...' is constant` | The control (any of them, with several) or the reference channel is flat (for example unplugged), so there is no reference signal. MATLAB checks controls only |
-| `df must be a positive frequency resolution` | (Python) `--df` is zero, negative or NaN |
-| `Test folder not found` | (Python) The folder path is wrong |
+| `Sample rate fs must be a positive number` / `must be a number` | `fs` is zero, negative, not finite or not a number |
+| `N channel names but data has shape ...` (MATLAB, CSV: `... but the first (or last) data row has N values`) | The time file has a different number of columns than channel names, or no samples |
+| `NaN or infinite samples in channel(s) ...` | A time record contains NaN or inf; the named channels need fixing or trimming |
+| `Control channel '...' is constant` / `Reference channel '...' is constant` | The control (any of them, with several) or the reference channel is flat (for example unplugged), so there is no reference signal |
+| `df must be a positive frequency resolution` | `--df` (MATLAB `opts.df`) is zero, negative or NaN |
+| `Test folder not found` | The folder path is wrong |
 | `excitation_axis must be X, Y or Z (optionally signed)` | `excitation_axis` in `test.json` is something else (e.g. `"vertical"` or a number). Use `null` or leave it out to take the control's direction |
 | `time_file must be a relative path inside the test folder` / `must end in ...` / `must not name a Windows device` | `time_file` is absolute, a network path, contains `..`, names a device, or has another extension |
-| `... is a link to a file outside the test folder` | (Python) A file in the folder is a symbolic link to somewhere else |
-| `holds more than one variable named data` | (Python) A MAT file with duplicate variables |
+| `... is a link to a file outside the test folder` | A file in the folder is a symbolic link to somewhere else. If it is your own folder, allow it (see the top of this page) |
+| `holds more than one variable named data` (MATLAB: `with the same name`) | A MAT file with duplicate variables |
 | `time data would take ... GiB, above the ... limit` | The time file declares more data than the memory limit (see [Time histories](#time-histories)) |
 | `geometry.csv has non-finite coordinates` (MATLAB: `non-numeric or non-finite values`) | A coordinate is `nan` or `inf`; in MATLAB also a node id or coordinate that is not a number |
 | `variable "..." has class ...` (MATLAB also: `"data" and "fs" must be numeric`) | A MAT file holds something other than numbers in `data`/`fs` or text (cell or char) in `channels` |

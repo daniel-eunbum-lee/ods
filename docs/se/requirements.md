@@ -95,8 +95,9 @@ Rules for these statuses:
   written "Verified (Py); MATLAB <what is missing>" belongs to the category "Verified (Py),
   MATLAB gap": the note says what MATLAB lacks.
 - **MATLAB** counts as verified when the MATLAB suite passes on real MATLAB: the required CI job
-  `MATLAB tests (MATLAB, ubuntu-latest)` or a recorded manual `run_all_tests` run (D-17; where a
-  manual run is recorded: TBD-5). A pass on GNU Octave alone does not count.
+  `MATLAB tests (MATLAB, ubuntu-latest)`, which is the record (D-17, D-39); a manual `run_all_tests`
+  run counts only while that job cannot run, with its log attached to the pull request (D-39). A
+  pass on GNU Octave alone does not count.
 - **Viewer script.** A requirement on the viewers' page script counts as Verified for both
   languages when its Node tests pass on the Python-built page, because DSR-PLAT-06 keeps the MATLAB
   templates identical.
@@ -191,7 +192,7 @@ so that the baseline IDs stay stable, and their children separate the clauses.
 
 | ID | Requirement | Parent need(s) | Method | Status | Detailed requirements |
 |---|---|---|---|---|---|
-| SYS-21 | A test folder from someone else shall not be able to make `ods` read files outside it or load anything but the expected data | N-13 | T | Verified (Py), MATLAB gap | DSR-SAFE-01, DSR-SAFE-02, DSR-SAFE-04, DSR-SAFE-05 |
+| SYS-21 | A test folder from someone else shall not be able to make `ods` read files outside it or load anything but the expected data | N-13 | T | Verified | DSR-SAFE-01, DSR-SAFE-02, DSR-SAFE-04, DSR-SAFE-05 |
 | SYS-22 | `ods` shall refuse, before allocating memory for it, input whose declared size exceeds the memory limit (known escapes: [section 4.2](#42-requirements-with-no-verification-yet)) | N-13 | T | Verified (Py) | DSR-TRN-15, DSR-SAFE-03 |
 | SYS-23 | Text from a test folder shall not act as a formula, shift columns, or run as script in any output | N-13 | T | Verified | DSR-OUT-04, DSR-SAFE-06, DSR-SAFE-07, DSR-SAFE-08 |
 
@@ -199,7 +200,7 @@ so that the baseline IDs stay stable, and their children separate the clauses.
 
 | ID | Requirement | Parent need(s) | Method | Status | Detailed requirements |
 |---|---|---|---|---|---|
-| SYS-24 | `ods` shall stop with an error on time data or settings that would give a meaningless result: the cases its detailed requirements list (non-finite samples, mismatched columns, bad sample rate or resolution, constant reference, a record too short, invalid transient options) | N-14 (D-05) | T | Not implemented | DSR-SPEC-03, DSR-TRN-14, DSR-CHK-01, DSR-CHK-02, DSR-CHK-03, DSR-CHK-04, DSR-CHK-05, DSR-CHK-06, DSR-CHK-07 |
+| SYS-24 | `ods` shall stop with an error on time data or settings that would give a meaningless result: the cases its detailed requirements list (non-finite samples, mismatched columns, bad sample rate or resolution, constant reference, a record too short, invalid transient options) | N-14 (D-05) | T | Verified (Py), MATLAB gap | DSR-SPEC-03, DSR-TRN-14, DSR-CHK-01, DSR-CHK-02, DSR-CHK-03, DSR-CHK-04, DSR-CHK-05, DSR-CHK-06, DSR-CHK-07 |
 | SYS-25 | `ods` shall stop with an error on a test setup (channel roles, directions, control settings, channel and node tables) that is ambiguous or inconsistent | N-14 | T | Implemented, unverified | DSR-VIEW-02, DSR-VIEW-03, DSR-VIEW-08, DSR-FLD-05, DSR-FLD-06, DSR-MC-02, DSR-MC-08, DSR-IF-05, DSR-IF-06 |
 | SYS-26 | `ods` shall report each error and warning as a message that names what is wrong and the offending value, file, channel or setting; the command line prints each on one line | N-14 | T, I | Partly verified | DSR-CHK-08, DSR-CLI-02, DSR-CLI-03, DSR-CLI-04 |
 
@@ -409,9 +410,9 @@ as Verified for both languages ([section 1](#1-conventions)). DSR-OUT-02 (export
 | ID | Parent | Requirement | Rationale | Method | Verified by | Status | Old ID |
 |---|---|---|---|---|---|---|---|
 | DSR-SAFE-01 | SYS-21 | `ods` shall refuse a `time_file` that is absolute, a network path, contains `..`, or names a Windows device, and accept one in a subfolder | A folder from someone else must not read outside itself | T | `test_time_file_outside_the_test_folder_is_rejected`, `test_time_file_in_a_subfolder_is_accepted`; `testUntrustedInput` | Verified | R12 |
-| DSR-SAFE-02 | SYS-21 | `ods` shall refuse any input file that is a link leading outside the test folder | Same; MATLAB has no link check (TBR-8) | T | `test_link_to_a_file_outside_the_test_folder_is_rejected` | Verified (Py); MATLAB not implemented | R12 |
+| DSR-SAFE-02 | SYS-21 | `ods` shall refuse any input file that is a link leading outside the test folder, unless the user allows such links (`allow_outside_links`, `--allow-outside-links`, `opts.allowOutsideLinks`); links inside the folder are accepted | Same; a user's own folder may link to a large time file kept elsewhere (D-40) | T | `test_link_to_a_file_outside_the_test_folder_is_rejected`, `test_outside_link_is_accepted_only_when_the_user_allows_it`; `testInputChecks` (not on Windows, where making a link needs developer mode) | Verified | R12 |
 | DSR-SAFE-03 | SYS-22 | `ods` shall refuse, before loading, time data whose declared size exceeds 8 GiB | Memory exhaustion. Known limits (crafted compressed MAT, a `.mat` `channels` cell, `truth.mat`, Octave reading first) are in [sqa.md](../sqa.md) R12 | T | `test_time_data_above_the_size_limit_is_refused_before_loading`, `test_npz_member_named_data_counts_against_the_limit`, `test_csv_size_estimate_is_close_to_the_real_size` | Verified (Py) | R12 |
-| DSR-SAFE-04 | SYS-21 | From a MAT or NPZ time file `ods` shall load only `data`, `channels` and `fs`, and refuse them if they are not numeric (`data`, `fs`) or text (`channels`) or if `data` is duplicated | Nothing else from the file is used or evaluated. MATLAB checks classes and loads only these variables, but has no duplicate-`data` check (`loadTest.m` `loadMat`); `testUntrustedInput` tests a cell `data` and that an extra variable is ignored, not a duplicate `data` | T | `test_mat_loads_only_the_variables_it_uses`, `test_mat_with_a_second_data_variable_is_refused`, `test_mat_data_in_a_cell_is_refused_before_loading`; `testUntrustedInput` | Verified (Py); MATLAB lacks the duplicate-`data` check | R12 |
+| DSR-SAFE-04 | SYS-21 | From a MAT or NPZ time file `ods` shall load only `data`, `channels` and `fs`, and refuse them if they are not numeric (`data`, `fs`) or text (`channels`) or if `data` is duplicated | Nothing else from the file is used or evaluated. MATLAB checks classes and loads only these variables (`loadTest.m` `loadMat`); it finds a repeated name by counting the file's top-level elements, because GNU Octave lists a repeated name once | T | `test_mat_loads_only_the_variables_it_uses`, `test_mat_with_a_second_data_variable_is_refused`, `test_mat_data_in_a_cell_is_refused_before_loading`; `testUntrustedInput`, `testInputChecks` | Verified | R12 |
 | DSR-SAFE-05 | SYS-21 | `ods` shall reject non-finite node coordinates | Would propagate into every shape | T | `test_non_finite_coordinates_are_rejected`; `testUntrustedInput` | Verified | R12 |
 | DSR-SAFE-06 | SYS-23 | `ods` shall write text taken from the input into CSV files so that a spreadsheet shows it as text, not a formula | CSV formula injection | T | `test_csv_cell`; `testSafeOutput` | Verified | R12 |
 | DSR-SAFE-07 | SYS-23 | Text taken from the input shall stay in its own CSV cell | Column shifting | T | `test_export_keeps_hostile_channel_names_in_their_own_cell`, `test_export_writes_every_view_and_safe_csv`; `testSafeOutput`, `testTransientSafeOutput` | Verified | R12 |
@@ -419,19 +420,19 @@ as Verified for both languages ([section 1](#1-conventions)). DSR-OUT-02 (export
 
 ### 3.11 Input checks and error reporting (CHK)
 
-Python has all of these checks. D-05 requires them in MATLAB too, in their own pull request; the
-status column says where MATLAB stands. DSR-CHK-07 is closed when DSR-CHK-01 to DSR-CHK-06
-all reach Verified.
+Both languages have these checks: D-05 required them in MATLAB, added with DSR-CHK-07 and its test
+`testInputChecks`, which passes on real MATLAB in the required CI job (D-39). One gap remains: in a CSV
+time file MATLAB checks the number of values in the first and last data rows only.
 
 | ID | Parent | Requirement | Rationale | Method | Verified by | Status | Old ID |
 |---|---|---|---|---|---|---|---|
-| DSR-CHK-01 | SYS-24 | `ods` shall reject time data containing NaN or infinite samples, naming the channels | Otherwise a silent, meaningless result | T | `test_non_finite_samples_are_rejected_and_the_channel_is_named` | Verified (Py); MATLAB not implemented (D-05) | R13 |
-| DSR-CHK-02 | SYS-24 | `ods` shall reject a time file whose number of columns differs from the number of channel names, or that has no samples | Same | T | `test_fewer_channel_names_than_data_columns_is_rejected`, `test_record_with_no_samples_is_rejected` | Verified (Py); MATLAB not implemented (D-05) | R13 |
-| DSR-CHK-03 | SYS-24 | `ods` shall reject a missing, zero, negative, non-finite or non-numeric sample rate | Same | T | `test_bad_sample_rate_is_rejected` | Verified (Py); MATLAB partly (missing only) | R13 |
-| DSR-CHK-04 | SYS-24 | `ods` shall reject a constant control or reference channel, naming it | No reference signal. A constant control is also covered by DSR-MC-08 | T | `test_constant_control_channel_is_rejected`, `test_constant_reference_channel_is_rejected`, `test_a_constant_control_is_named`; `testMultiControl` | Verified (Py); MATLAB controls only | R13, R16 |
-| DSR-CHK-05 | SYS-24 | `ods` shall reject a zero, negative or NaN frequency resolution | Same | T | `test_bad_resolution_is_rejected` | Verified (Py); MATLAB not implemented (D-05) | R13 |
-| DSR-CHK-06 | SYS-24 | `ods` shall report a missing test folder as such | Clear first error | T | `test_missing_test_folder_is_a_file_not_found_error` | Verified (Py); MATLAB not implemented (D-05) | R13 |
-| DSR-CHK-07 *(new)* | SYS-24 | The MATLAB toolbox shall reject every input that DSR-CHK-01 to DSR-CHK-06 make Python reject, with an error naming the same condition | D-05 | T | None (to be added to `run_tests.m` in the D-05 PR) | Not implemented | — |
+| DSR-CHK-01 | SYS-24 | `ods` shall reject time data containing NaN or infinite samples, naming the channels | Otherwise a silent, meaningless result | T | `test_non_finite_samples_are_rejected_and_the_channel_is_named`; `testInputChecks` | Verified | R13 |
+| DSR-CHK-02 | SYS-24 | `ods` shall reject a time file whose number of columns differs from the number of channel names, or that has no samples | Same | T | `test_fewer_channel_names_than_data_columns_is_rejected`, `test_record_with_no_samples_is_rejected`; `testInputChecks` | Verified (Py); MATLAB checks the first and last CSV data rows only: a short row or empty field between them is read as 0 | R13 |
+| DSR-CHK-03 | SYS-24 | `ods` shall reject a missing, zero, negative, non-finite or non-numeric sample rate | Same | T | `test_bad_sample_rate_is_rejected`; `testInputChecks` | Verified | R13 |
+| DSR-CHK-04 | SYS-24 | `ods` shall reject a constant control or reference channel, naming it | No reference signal. A constant control is also covered by DSR-MC-08 | T | `test_constant_control_channel_is_rejected`, `test_constant_reference_channel_is_rejected`, `test_a_constant_control_is_named`; `testMultiControl`, `testInputChecks` | Verified | R13, R16 |
+| DSR-CHK-05 | SYS-24 | `ods` shall reject a zero, negative or NaN frequency resolution | Same | T | `test_bad_resolution_is_rejected`; `testInputChecks` | Verified | R13 |
+| DSR-CHK-06 | SYS-24 | `ods` shall report a missing test folder as such | Clear first error | T | `test_missing_test_folder_is_a_file_not_found_error`; `testInputChecks` | Verified | R13 |
+| DSR-CHK-07 *(new)* | SYS-24 | The MATLAB toolbox shall reject every input that DSR-CHK-01 to DSR-CHK-06 make Python reject, with an error naming the same condition | D-05 | T | `testInputChecks` (each condition of DSR-CHK-01 to DSR-CHK-06, with the message words Python uses), passing on real MATLAB in the required CI job (D-39) | Verified (Py); MATLAB checks the first and last CSV data rows only: a short row or empty field between them is read as 0 | — |
 | DSR-CHK-08 | SYS-26 | Error messages shall state what is wrong and the offending value, file, channel or setting | [CODING_STANDARDS.md](../../CODING_STANDARDS.md) §6; MOE-4 | T, I | Message text matched by the tests above | Partly verified | R13 |
 
 ### 3.12 Command line (CLI)
@@ -523,13 +524,13 @@ Counts: 41 system requirements, 150 detailed requirements.
 
 | Status | SYS | DSR |
 |---|---:|---:|
-| Verified | 15 | 86 |
+| Verified | 16 | 93 |
 | Verified (Py) | 10 | 28 |
-| Verified (Py), MATLAB gap | 1 | 8 |
+| Verified (Py), MATLAB gap | 1 | 2 |
 | Partly verified | 5 | 8 |
 | Implemented, unverified | 5 | 7 |
 | In progress | 0 | 0 |
-| Not implemented | 5 | 13 |
+| Not implemented | 4 | 12 |
 
 ### 4.1 Needs with no requirement
 
@@ -541,7 +542,7 @@ decision (D-03, D-08). Weakly covered:
 | N-19 | SYS-09 is not implemented (DSR-FLD-07 to DSR-FLD-10) |
 | N-12 | SYS-31 is not implemented; MATLAB has no version number to record (TBD-3) |
 | N-18 | Only lint, coverage and the single-source viewer checks are in force (SYS-37); #35: SYS-36 is verified, SYS-33 and SYS-35 partly (DSR-MNT-03, DSR-MNT-10), SYS-34 is not implemented (DSR-MNT-04) |
-| N-14 | SYS-24 is not implemented in MATLAB (D-05, DSR-CHK-07); Python is verified |
+| N-14 | SYS-24 is verified in both languages except DSR-TRN-14, which MATLAB tests in part, and MATLAB's CSV rows between the first and last (DSR-CHK-02, DSR-CHK-07) |
 | N-15 | No test runs a viewer in a real browser (DSR-OUT-03 partly verified); DSR-OUT-08 asserts only the GIF button's state |
 | N-06, N-19 | SYS-10 (MIMO as field data) has no documentation yet (DSR-DOC-07) |
 
@@ -549,7 +550,7 @@ decision (D-03, D-08). Weakly covered:
 
 | Detailed requirement | Why |
 |---|---|
-| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-CHK-07, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-04, DSR-DOC-07 | Not implemented (13) |
+| DSR-FLD-07, DSR-FLD-07a to DSR-FLD-07c, DSR-FLD-08 to DSR-FLD-10, DSR-PROV-01 to DSR-PROV-03, DSR-MNT-04, DSR-DOC-07 | Not implemented (12) |
 | DSR-PEAK-04 | 3 Hz rule has no isolating test |
 | DSR-IF-06 | No test for "Channels in time data but not in channels.csv" or "nodes missing from geometry.csv" (grep of both suites) |
 | DSR-FLD-11, DSR-DOC-04 | Need a demonstration (a MIMO example; a new user) |
@@ -566,8 +567,8 @@ These are outside it and accepted as known gaps (`docs/sqa.md` R12, §6):
 
 ### 4.3 Tests that trace to no requirement
 
-Every test function in `python/tests/test_*.py` (213 functions) and every test in
-`matlab/tests/run_tests.m` (29) is named in section 3. In the R1–R19 table of `docs/sqa.md` §4 all
+Every test function in `python/tests/test_*.py` (214 functions) and every test in
+`matlab/tests/run_tests.m` (30) is named in section 3. In the R1–R19 table of `docs/sqa.md` §4 all
 Python tests were traced (some through their file name only), but **16 of the 26 MATLAB tests that
 existed then were not named**: `testSdofH1`, `testSpectraErrors`, `testRelativeTransmissibility`,
 `testDisplacementUnits`, `testMpcMac`, `testRigidBodyProjector`, `testNodeProjectors`,
@@ -577,12 +578,12 @@ existed then were not named**: `testSdofH1`, `testSpectraErrors`, `testRelativeT
 
 ### 4.4 Requirements verified in Python only
 
-Status "Verified (Py)" (27) or "Verified (Py), MATLAB gap" (8).
+Status "Verified (Py)" (28) or "Verified (Py), MATLAB gap" (2).
 
 | Group | Detailed requirements | Reason |
 |---|---|---|
 | Accuracy oracles | DSR-PEAK-05, DSR-ACC-01 to DSR-ACC-03, DSR-TRN-04 to DSR-TRN-06, DSR-TRN-17 | Benchmarks are Python-only; MATLAB parity rests on the shared cases (DSR-PLAT-05) |
-| Input checks, MATLAB gap | DSR-CHK-01 to DSR-CHK-06, DSR-SAFE-02, DSR-SAFE-04 | MATLAB lacks most checks (D-05), the link check and the duplicate-`data` check |
+| Input checks, MATLAB gap | DSR-CHK-02, DSR-CHK-07 | MATLAB checks the first and last CSV data rows for the right number of values; `dlmread` reads a short row or an empty field between them as 0 |
 | Input checks, untested in MATLAB | DSR-SAFE-03 | MATLAB has the size limit; no MATLAB test |
 | Setup checks tested in part in MATLAB | DSR-FLD-05, DSR-MC-08, DSR-TRN-14 | The MATLAB tests leave out one or more listed cases (the rows say which) |
 | Loader details | DSR-SPEC-02, DSR-IF-03 to DSR-IF-05 | No MATLAB test |
@@ -638,13 +639,11 @@ The single open-items table for `docs/se/` (it also holds the needs and MOE item
 | TBD-2 | DSR-DOC-04; MOE-4 | Time target for a new user to reach a viewer | Maintainer | At the first colleague onboarding, or the next release, whichever is first |
 | TBD-3 | DSR-PROV-01 | Where the MATLAB toolbox's version number lives | Maintainer | Before the D-04 pull request |
 | TBD-4 | DSR-FLD-07c | How the channel table marks table or fixture channels, and the rule that picks the extreme-corner and centre channels | Maintainer | Before the D-07 pull request |
-| TBD-5 | SYS-29; D-17 | Where a manual real-MATLAB `run_all_tests` run is recorded, so it counts as verification | Maintainer | Before the D-05 pull request |
 | TBD-6 | MOE-1, MOE-2, MOE-9 | Targets for real measured data | Maintainer | When a real data set is available |
 | TBD-7 | MOE-8 | Measure and target for reviewability | Maintainer | Before the first #35 pull request |
 | TBD-8 | N-C1 | Accept or reject the MIMO candidate need | Maintainer | When the literature survey on issue #33 is complete |
 | TBR-3 | DSR-FLD-10 | Page-size limit (MB), and the number of channels and of candidate references it applies to | Maintainer | Before the D-07 pull request |
-| TBR-8 | DSR-SAFE-02 | Whether MATLAB must refuse links leading outside the folder | Maintainer | Before the D-05 pull request |
 
-Resolved, IDs not reused: TBR-9 (PR #38 merged, D-17), TBR-1 (candidate set, D-11), TBR-2 (peaks re-picked, D-13), TBR-4 (how
+Resolved, IDs not reused: TBD-5 (the CI job is the record, D-39), TBR-8 (MATLAB refuses, with a user opt-in, D-40), TBR-9 (PR #38 merged, D-17), TBR-1 (candidate set, D-11), TBR-2 (peaks re-picked, D-13), TBR-4 (how
 CSV and HTML record provenance, D-10), TBR-5 (input hash, D-10), TBR-6 (SDOF limit, D-12), TBR-7
 (scope of #35, D-14); MOE-5 (closed by SYS-31, D-04).

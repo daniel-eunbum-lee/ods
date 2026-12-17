@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- D-05: the MATLAB toolbox refuses the input Python refuses, with an error naming the same condition (`ods:loadTest`, `ods:runPipeline`): a missing test folder; a sample rate that is not a number, zero, negative or not finite (from `test.json` or the time file); a time file whose column count differs from its channel names, or with no samples (for a CSV, a first or last data row with more or fewer values than the header has names, which MATLAB used to cut or pad silently; a short row or an empty field elsewhere in a CSV is still read as 0 by MATLAB, while Python refuses it); NaN or infinite samples, naming the channels; a non-positive or NaN `df`; a constant field reference (controls were already checked); a MAT file with more than one variable of a name. Such input used to run in MATLAB and give meaningless results. New MATLAB test `testInputChecks`.
+- Python: a sample rate given as text (`"fs": "1024"`) or as `true` in `test.json` is refused as not a number; it was read as 1024 Hz and 1 Hz.
+- Links (D-40): MATLAB now refuses an input file that is a link leading outside the test folder, as Python does. Both accept such links when the user asks, for a large time file kept elsewhere: `--allow-outside-links` on `ods run` and `ods transient`, `load_test(folder, allow_outside_links=True)`, and `opts.allowOutsideLinks = true` for `ods.loadTest`, `ods.process` and `ods.processTransient`. `ods.loadTest` also returns, as an optional second output, the function `ods.process` uses to check `truth.mat` the same way. Checking for links in MATLAB uses Java; with `-nojvm`, MATLAB asks for `allowOutsideLinks` instead.
+
 ## 0.7.2
 
 - Issue #43: removed `ods.shapes.node_shape`, which nothing called. It was internal (not in README or `docs/how-to-use.md`, D-23) and had no MATLAB counterpart, so no alias is kept. The viewers, `node_projectors` / `ods.nodeProjectors` and MATLAB's public `ods.nodeShapes` (which does the same projection plus view mode, units and base nodes) are unchanged.

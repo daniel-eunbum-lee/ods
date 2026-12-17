@@ -107,6 +107,28 @@ def test_link_to_a_file_outside_the_test_folder_is_rejected(folders, tmp_path):
         load_test(d)
 
 
+def test_outside_link_is_accepted_only_when_the_user_allows_it(folders, tmp_path):
+    """A large time file kept elsewhere and linked into the folder: refused by default, read with the option (D-40)."""
+    from ods.__main__ import main
+
+    d = tmp_path / "t"
+    shutil.copytree(folders / "npz", d)
+    (d / "time.npz").unlink()
+    try:
+        (d / "time.npz").symlink_to(folders / "npz" / "time.npz")
+    except OSError:
+        pytest.skip("cannot create symbolic links here")
+    with pytest.raises(ValueError, match="time.npz is a link to a file outside the test folder"):
+        load_test(d)
+    np.testing.assert_array_equal(load_test(d, allow_outside_links=True).data, load_test(folders / "npz").data)
+    with pytest.raises(SystemExit, match="outside the test folder"):  # the command line reports it and exits
+        main(["run", str(d), "--out", str(tmp_path / "refused"), "--df", "2"])
+    main(["run", str(d), "--out", str(tmp_path / "out"), "--df", "2", "--allow-outside-links"])
+    assert (tmp_path / "out" / "ods_results.npz").exists()
+    main(["transient", str(d), "--out", str(tmp_path / "out_transient"), "--allow-outside-links"])
+    assert (tmp_path / "out_transient" / "transient_results.npz").exists()
+
+
 # ---------------------------------------------------------------- size limit and selective loading
 
 

@@ -143,7 +143,7 @@ def _mat_names(raw: np.ndarray) -> list[str]:
     return [str(r).strip() for r in np.atleast_1d(raw)]
 
 
-def _time_file_path(test_dir: Path, name: object) -> Path:
+def _time_file_path(test_dir: Path, name: object, allow_outside_links: bool = False) -> Path:
     """test.json's time_file, which must be a relative path inside the test folder.
 
     test.json travels with the data, possibly from someone else. An absolute path, a UNC path
@@ -161,14 +161,18 @@ def _time_file_path(test_dir: Path, name: object) -> Path:
         raise ValueError(f"time_file must not name a Windows device (CON, NUL, COM1, ...), got {name!r}")
     if PurePosixPath(name.replace("\\", "/")).suffix.lower() not in _TIME_SUFFIXES:
         raise ValueError(f"time_file must end in {', '.join(_TIME_SUFFIXES)}, got {name!r}")
-    return _in_folder(test_dir, name)
+    return _in_folder(test_dir, name, allow_outside_links)
 
 
-def _in_folder(test_dir: Path, name: str) -> Path:
-    """test_dir / name, refusing a symbolic link that leads outside the folder (archives keep links)."""
+def _in_folder(test_dir: Path, name: str, allow_outside_links: bool = False) -> Path:
+    """test_dir / name, refusing a symbolic link that leads outside the folder (archives keep links).
+
+    A folder from someone else could link to any file on this machine. ``allow_outside_links``
+    accepts such a link: for the user's own folder whose time file is kept elsewhere.
+    """
     path = test_dir / name
-    if not path.resolve().is_relative_to(test_dir.resolve()):
-        raise ValueError(f"{name} is a link to a file outside the test folder")
+    if not allow_outside_links and not path.resolve().is_relative_to(test_dir.resolve()):
+        raise ValueError(f"{name} is a link to a file outside the test folder (allow it with allow_outside_links / --allow-outside-links)")
     return path
 
 
@@ -269,6 +273,8 @@ def _load_time(path: Path, fs_meta: float | None) -> tuple[np.ndarray, list[str]
     if fs is None:
         raise ValueError("Sample rate unknown: put 'fs' in test.json, or a strictly increasing 'time' column in the CSV")
     try:
+        if isinstance(fs, (bool, str)):  # float() would read true as 1 Hz and "1024" as 1024 Hz
+            raise TypeError
         fs = float(fs)
     except (TypeError, ValueError):
         raise ValueError(f"Sample rate fs must be a number, got {fs!r}") from None
@@ -284,17 +290,27 @@ def _load_time(path: Path, fs_meta: float | None) -> tuple[np.ndarray, list[str]
     return data, names, fs
 
 
-def load_test(test_dir: str | Path) -> TestData:
+def load_test(test_dir: str | Path, *, allow_outside_links: bool = False) -> TestData:
+    """Read a test folder (``docs/data-format.md``) into a checked :class:`TestData`.
+
+    Raises ``FileNotFoundError`` if the folder does not exist and ``ValueError`` for input that
+    would give a meaningless result (bad sample rate, NaN or infinite samples, mismatched
+    columns, inconsistent channel roles, ...) or that is unsafe to read. An input file that is a
+    link leading outside the folder is refused unless ``allow_outside_links`` is true.
+    """
     test_dir = Path(test_dir)
     if not test_dir.is_dir():
         raise FileNotFoundError(f"Test folder not found: {test_dir}")
-    meta_path = _in_folder(test_dir, "test.json")
+    meta_path = _in_folder(test_dir, "test.json", allow_outside_links)
     meta = json.loads(meta_path.read_text(encoding="utf-8-sig")) if meta_path.exists() else {}
     default_time_file = next((n for n in ("time.npz", "time.mat", "time.csv") if (test_dir / n).exists()), "time.csv")
-    time_file = _time_file_path(test_dir, meta["time_file"]) if "time_file" in meta else _in_folder(test_dir, default_time_file)
+    if "time_file" in meta:
+        time_file = _time_file_path(test_dir, meta["time_file"], allow_outside_links)
+    else:
+        time_file = _in_folder(test_dir, default_time_file, allow_outside_links)
     data, names, fs = _load_time(time_file, meta.get("fs"))
 
-    geometry_rows = _read_csv(_in_folder(test_dir, "geometry.csv"))
+    geometry_rows = _read_csv(_in_folder(test_dir, "geometry.csv", allow_outside_links))
     node_ids = np.array([int(row["node"]) for row in geometry_rows])
     node_xyz = np.array([[float(row["x"]), float(row["y"]), float(row["z"])] for row in geometry_rows])
     node_is_base = np.array([row.get("base", "0").lower() in ("1", "true", "yes") for row in geometry_rows])
@@ -303,7 +319,7 @@ def load_test(test_dir: str | Path) -> TestData:
         raise ValueError(f"geometry.csv has non-finite coordinates for node(s) {nonfinite_nodes.tolist()}")
 
     channel_rows: dict[str, dict[str, str]] = {}
-    for row in _read_csv(_in_folder(test_dir, "channels.csv")):
+    for row in _read_csv(_in_folder(test_dir, "channels.csv", allow_outside_links)):
         if row["channel"] in channel_rows:
             raise ValueError(f"Duplicate channel in channels.csv: {row['channel']!r}")
         channel_rows[row["channel"]] = row
@@ -359,7 +375,7 @@ def load_test(test_dir: str | Path) -> TestData:
 
     lines: list[tuple[int, int]] = []
     if (test_dir / "lines.csv").exists():
-        lines = [(int(row["node_a"]), int(row["node_b"])) for row in _read_csv(_in_folder(test_dir, "lines.csv"))]
+        lines = [(int(row["node_a"]), int(row["node_b"])) for row in _read_csv(_in_folder(test_dir, "lines.csv", allow_outside_links))]
 
     excitation_axis: np.ndarray | None
     if control is None:
