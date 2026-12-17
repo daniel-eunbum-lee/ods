@@ -142,5 +142,5 @@ Step (inventory §6 PR) — scope — status:
 
 After #35: issue #33 (MIMO combined output), work on D-04, D-05, D-10, D-34. Issue #41 (one peak-memory
 estimate in both languages) merged, #56; released as v0.7.1 on 2026-12-16. Issue #42 (`simulate` takes seed before noise,
-as MATLAB does) merged, #58. Issue #43 (unused `shapes.node_shape` removed) fixed; both to be released as v0.7.2.
+as MATLAB does) merged, #58. Issue #43 (unused `shapes.node_shape` removed) merged, #59; both released as v0.7.2 on 2026-12-17.
 Removing the old names is a 0.8.0 change.
