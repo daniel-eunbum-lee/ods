@@ -145,7 +145,7 @@ estimate in both languages) merged, #56; released as v0.7.1 on 2026-12-16. Issue
 as MATLAB does) merged, #58. Issue #43 (unused `shapes.node_shape` removed) merged, #59; both released as v0.7.2 on 2026-12-17.
 Removing the old names is a 0.8.0 change.
 
-## Phase 9 — D-05: MATLAB input checks (branch `feat/d05-matlab-input-checks`)
+## Phase 9 — D-05: MATLAB input checks (merged, #61; released as v0.7.3 on 2026-12-17)
 
 Maintainer decisions (2026-12-17): TBD-5 is closed by the real-MATLAB CI job, which is the record (a manual run counts
 only during a MathWorks outage, with its log attached to the PR); TBR-8: MATLAB refuses links leading outside the test
