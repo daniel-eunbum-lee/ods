@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Issue #43: removed `ods.shapes.node_shape`, which nothing called. It was internal (not in README or `docs/how-to-use.md`, D-23) and had no MATLAB counterpart, so no alias is kept. The viewers, `node_projectors` / `ods.nodeProjectors` and MATLAB's public `ods.nodeShapes` (which does the same projection plus view mode, units and base nodes) are unchanged.
 - Issue #42: Python's `ods.synth.simulate` takes `seed` before `noise_asd`, in the same order as MATLAB's `ods.synthSimulate` (`model, axis, fs, duration, seed, noise`), so a call ported positionally from one language to the other no longer uses the seed as the noise level. `simulate` is internal (D-23) and every caller in the repository passes `seed` by keyword, so none changes; a script that passed `noise_asd` and `seed` by position must swap them or name them. MATLAB is unchanged. A new test reads the MATLAB signature and checks that Python's matches it.
 
 ## 0.7.1
