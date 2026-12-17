@@ -3,13 +3,14 @@ function res = processTransient(testDir, outDir, opts)
 %   res = ods.processTransient(testDir)                      % outputs to ./outputs
 %   res = ods.processTransient(testDir, outDir, opts)
 %   opts fields (all optional): startS, endS, highpassHz, lowpassHz, baselineS, nEvents, minSpacingS, svd, svdRank (see runTransient),
-%   maxPoints (4000, samples kept in the viewer and time-history CSV) and title.
+%   maxPoints (4000, samples kept in the viewer and time-history CSV), title and
+%   allowOutsideLinks (see loadTest).
 %   Writes transient_results.mat, transient_events.csv, transient_time_histories.csv and
 %   ods_transient_viewer.html, and prints a summary.
     if nargin < 2 || isempty(outDir), outDir = 'outputs'; end
     if nargin < 3, opts = struct(); end
     tic;
-    test = ods.loadTest(testDir);
+    test = ods.loadTest(testDir, opts);
     res = ods.runTransient(test, opts);
     maxPoints = 4000;
     if isfield(opts, 'maxPoints') && ~isempty(opts.maxPoints), maxPoints = opts.maxPoints; end

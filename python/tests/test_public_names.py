@@ -62,10 +62,10 @@ EVENTS_CSV_CONTROL = "event,t_s,norm_mm,channel,node,dx,dy,dz,acc_g,disp_mm,acc_
 # --help shows the new spellings only; the old ones (--hp, --t0, ...) still work through 0.7.x, hidden
 CLI_OPTIONS = {
     "synth": {"--out", "--axis", "--fs", "--duration-s", "--seed", "--format", "--shock", "--pulse-ms", "--peak-g"},
-    "run": {"--out", "--df", "--fmin-hz", "--fmax-hz", "--prominence-db", "--min-coh", "--title"},
+    "run": {"--out", "--df", "--fmin-hz", "--fmax-hz", "--prominence-db", "--min-coh", "--title", "--allow-outside-links"},
     "transient": {
         "--out", "--start-s", "--end-s", "--highpass-hz", "--lowpass-hz", "--baseline-s", "--n-events", "--min-spacing-s",
-        "--no-svd", "--svd-rank", "--max-points", "--title",
+        "--no-svd", "--svd-rank", "--max-points", "--title", "--allow-outside-links",
     },
 }  # fmt: skip
 
@@ -94,6 +94,7 @@ SIGNATURES = {
     export_results: ["res", "out_dir"],
     run_transient: ["test", "start_s", "end_s", "highpass_hz", "lowpass_hz", "baseline_s", "n_events", "min_spacing_s", "svd", "svd_rank"],
     export_transient: ["res", "out_dir", "max_points"],
+    load_test: ["test_dir", "allow_outside_links"],
 }
 
 # ---------------------------------------------------------------- fixtures

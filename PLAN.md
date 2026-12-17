@@ -144,3 +144,21 @@ After #35: issue #33 (MIMO combined output), work on D-04, D-05, D-10, D-34. Iss
 estimate in both languages) merged, #56; released as v0.7.1 on 2026-12-16. Issue #42 (`simulate` takes seed before noise,
 as MATLAB does) merged, #58. Issue #43 (unused `shapes.node_shape` removed) merged, #59; both released as v0.7.2 on 2026-12-17.
 Removing the old names is a 0.8.0 change.
+
+## Phase 9 — D-05: MATLAB input checks (branch `feat/d05-matlab-input-checks`)
+
+Maintainer decisions (2026-12-17): TBD-5 is closed by the real-MATLAB CI job, which is the record (a manual run counts
+only during a MathWorks outage, with its log attached to the PR); TBR-8: MATLAB refuses links leading outside the test
+folder, and both languages accept them only when the user sets `allow_outside_links` / `--allow-outside-links` /
+`'allowOutsideLinks'` (for a large time file kept elsewhere). Recorded as D-39 and D-40.
+
+1. Decisions: D-39, D-40 in `decisions.md`; TBD-5 and TBR-8 closed in `requirements.md` §5.
+2. Python: `load_test(test_dir, *, allow_outside_links=False)`, the option on `ods run` and `ods transient` (also for
+   the truth file), with tests.
+3. MATLAB `loadTest(testDir, opts)`: missing folder (CHK-06), sample rate (CHK-03), column count and empty record
+   (CHK-02), NaN/Inf naming the channels (CHK-01), duplicate MAT variables (SAFE-04), links (SAFE-02, Java canonical
+   path on MATLAB, `canonicalize_file_name` on Octave); `process` / `processTransient` pass `opts.allowOutsideLinks`.
+4. MATLAB `runPipeline`: bad `df` (CHK-05) and a constant field reference (CHK-04).
+5. MATLAB tests (`testInputChecks`), same conditions and message words as Python.
+6. `requirements.md` statuses (DSR-CHK-01 to 07, DSR-SAFE-02, -04), counts, gap report; `docs/sqa.md` §6 known gaps;
+   CHANGELOG; how-to-use and help text for the new option. Review, PR, CI (real MATLAB is the evidence).

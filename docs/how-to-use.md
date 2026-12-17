@@ -196,6 +196,7 @@ Options were renamed in 0.7 to carry their unit (`--fmax` → `--fmax-hz`, `--hp
 | `--prominence-db` | 3 dB | Too many minor peaks (raise it) or real ones missing (lower it) |
 | `--min-coh` | 0.5 | Peaks are being rejected for low coherence. Lower this only if you understand why the coherence is low |
 | `--title` | folder name | Heading shown in the viewer |
+| `--allow-outside-links` | off | Your own test folder links to a file kept elsewhere, such as a large time file on another drive. Off by default because a folder from someone else could link to any file (see [data-format.md](data-format.md)) |
 
 A synthetic test can be adjusted too: `uv run ods synth --axis X --duration-s 120 --seed 7 --format csv`.
 

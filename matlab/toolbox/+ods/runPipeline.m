@@ -17,6 +17,8 @@ function res = runPipeline(test, opts)
 %   are [], and dispMmPerUnit is the absolute displacement per unit reference acceleration.
 %   Through 0.7.x res also carries the old field names (sp, Tel, disp, dispEl, rigidR, band,
 %   Gctrl, ctrlScale) with the same values; they go in 0.8.0.
+%   Errors (ods:runPipeline): df not a positive number; a control, or the field reference,
+%   that is constant or not finite (no reference signal).
 
     if nargin < 2, opts = struct(); end
     opts = ods.renameOptions(opts, {'band', 'bandHz'}, 'ods.runPipeline');
@@ -28,6 +30,10 @@ function res = runPipeline(test, opts)
     prominenceDb = getOpt(opts, 'prominenceDb', 3);
     minCoh = getOpt(opts, 'minCoh', 0.5);
 
+    if ~(isnumeric(df) && isscalar(df) && df > 0)   % df > 0 is false for NaN
+        if isnumeric(df), shown = mat2str(df); else, shown = class(df); end
+        error('ods:runPipeline', 'df must be a positive frequency resolution (Hz), got %s', shown);
+    end
     nfft = 2 ^ ceil(log2(test.fs / df));
     if ~isfield(test, 'reference') || isempty(test.reference)   % hand-built struct
         if isempty(test.control)
@@ -48,6 +54,10 @@ function res = runPipeline(test, opts)
         % its own axis. No table motion is known, so there is no relative or elastic view. Peaks
         % come from the response ASDs: T is a ratio to another response channel, whose peaks
         % mark dips in the reference as much as resonances.
+        if ~(std(test.data(:, test.reference)) > 0)   % also catches NaN
+            error('ods:runPipeline', 'Reference channel ''%s'' is constant (or not finite): no reference signal', ...
+                test.channelNames{test.reference});
+        end
         spectra = ods.computeSpectra(test.data, test.reference, test.fs, nfft);
         others = setdiff(1:numel(test.channelNames), test.reference);
         res.test = test;

@@ -45,6 +45,7 @@ Options for `ods.process` / `ods.runPipeline` (all optional):
 | `prominenceDb` | 3 | Minimum peak prominence, dB |
 | `minCoh` | 0.5 | Minimum |T|²-weighted coherence at a peak |
 | `title` | folder name | Viewer heading (`process` only) |
+| `allowOutsideLinks` | `false` | Accept input files that are links to files outside the test folder, such as a large time file kept elsewhere (`process`, and `ods.loadTest(folder, opts)`); see [data-format.md](../docs/data-format.md) |
 
 The option and result-field names before 0.7 (`band`, `t0`, `hp`, `res.sp`, `res.disp`, ...) still work through 0.7.x with a warning and go in 0.8.0; see [CHANGELOG.md](../CHANGELOG.md).
 
@@ -57,7 +58,7 @@ res = ods.processTransient('my_shock_z', 'results/my_shock_z', struct('highpassH
 ods.animateTransient(res, 'el', 'disp')   % 'abs' | 'rel' | 'el';  'disp' | 'acc'
 ```
 
-Options for `ods.processTransient` / `ods.runTransient` (all optional): `startS`, `endS` (s), `highpassHz` (5 Hz), `lowpassHz` (none), `baselineS` (5 % of the window), `nEvents` (5), `minSpacingS` (0.01 s), `svd` (true: SVD noise removal), `svdRank` ([]: automatic), plus `maxPoints` (4000) and `title` for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
+Options for `ods.processTransient` / `ods.runTransient` (all optional): `startS`, `endS` (s), `highpassHz` (5 Hz), `lowpassHz` (none), `baselineS` (5 % of the window), `nEvents` (5), `minSpacingS` (0.01 s), `svd` (true: SVD noise removal), `svdRank` ([]: automatic), plus `maxPoints` (4000), `title` and `allowOutsideLinks` (`false`, see above) for `processTransient`. The outputs match Python's `ods transient`, with `transient_results.mat` in place of the NPZ (`event_index`, `event_channel` and `control_channels` are 1-based). The synthetic shock generator (`ods synth --shock`) is Python-only.
 
 ## Outputs
 

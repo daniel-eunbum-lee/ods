@@ -13,7 +13,7 @@ function varargout = run_tests(mode)
     tests = {@testSdofH1, @testSpectraErrors, @testRelativeTransmissibility, @testDisplacementUnits, ...
         @testMpcMac, @testRigidBodyProjector, @testNodeProjectors, @testParseDirection, ...
         @testFindPeaksPlateau, @testFindPeaksBandEdge, @testSplitCsvLine, @testSkewedControl, ...
-        @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testSafeOutput, ...
+        @testExcitationAxis, @testReferenceRole, @testMultiControl, @testUntrustedInput, @testInputChecks, @testSafeOutput, ...
         @testSynthModel, @testModalTransmissibility, ...
         @testTransientFilter, @testTransientViews, @testTransientField, @testTransientSafeOutput, @testTransientSvd, ...
         @testTransientMemoryEstimate, ...
@@ -564,6 +564,178 @@ function testUntrustedInput()
     fprintf(fid, '%s', strjoin(rows, sprintf('\n')));
     fclose(fid);
     checkLoadFails(d, 'a nan coordinate', 'non-finite');
+end
+
+function testInputChecks()
+    % D-05: MATLAB refuses the input Python refuses (Python: tests/test_input_validation.py and
+    % tests/test_input_safety.py), with an error naming the same condition.
+    here = fileparts(mfilename('fullpath'));
+    src = fullfile(here, '..', '..', 'testdata', 'data', 'parity');
+    d = tempname();
+    copyFolderFiles(src, d);
+    cleaner = onCleanup(@() rmdir(d, 's'));
+    checkLoadFails(fullfile(d, 'no such folder'), 'a missing folder', 'Test folder not found');
+    s = load(fullfile(src, 'time.mat'));
+
+    % sample rate (DSR-CHK-03): test.json wins over the file, so each value is tried there
+    for fsJson = {'0', '-1024'}
+        writeTestJson(d, ['"fs": ' fsJson{1} ', ']);
+        checkLoadFails(d, ['fs ' fsJson{1}], 'positive number');
+    end
+    for fsJson = {'"1024"', '[1024, 2048]', 'true'}
+        writeTestJson(d, ['"fs": ' fsJson{1} ', ']);
+        checkLoadFails(d, ['fs ' fsJson{1}], 'must be a number');
+    end
+    writeTestJson(d, '');   % no fs in test.json: the one in time.mat is used
+    saveTime(d, s.data, s.channels, NaN);
+    checkLoadFails(d, 'fs NaN in time.mat', 'positive number');
+    saveTime(d, s.data, s.channels, Inf);
+    checkLoadFails(d, 'fs Inf in time.mat', 'positive number');
+    writeTestJson(d, '"fs": 1024, ');
+
+    % columns and samples (DSR-CHK-02), non-finite samples (DSR-CHK-01)
+    saveTime(d, s.data(:, 1:end - 1), s.channels, s.fs);
+    checkLoadFails(d, 'fewer data columns than channel names', 'channel names but data has shape');
+    saveTime(d, zeros(0, size(s.data, 2)), s.channels, s.fs);
+    checkLoadFails(d, 'a record with no samples', 'channel names but data has shape');
+    data = s.data;
+    data(5, 3) = NaN;
+    data(7, 9) = -Inf;
+    saveTime(d, data, s.channels, s.fs);
+    checkLoadFails(d, 'NaN and -Inf samples', sprintf('NaN or infinite samples in channel(s) %s, %s', s.channels{3}, s.channels{9}));
+    copyOneFile(fullfile(src, 'time.mat'), fullfile(d, 'time.mat'));
+    t = ods.loadTest(d);
+    check(size(t.data, 2) == numel(s.channels), 'the restored folder loads');
+
+    % the same for a CSV time file
+    writeTestJson(d, '"fs": 1024, ', 'time.csv');
+    header = strjoin(s.channels, ',');
+    writeLines(fullfile(d, 'time.csv'), [header; cellstr(num2str(s.data(1:64, :), '%.6g,'))]);   % rows end in a comma
+    t = ods.loadTest(d);
+    check(isequal(size(t.data), [64, numel(s.channels)]), 'a CSV with a trailing comma on each row loads');
+    writeLines(fullfile(d, 'time.csv'), [{strjoin(s.channels(1:end - 1), ',')}; cellstr(num2str(s.data(1:64, :), '%.6g,'))]);
+    checkLoadFails(d, 'fewer CSV names than data columns', 'channel names but the first data row has');
+    rows = cellstr(num2str(s.data(1:64, :), '%.6g,'));
+    rows{end} = regexprep(rows{end}, '(,[^,]*){3}$', ',');   % cut off mid-write
+    writeLines(fullfile(d, 'time.csv'), [header; rows]);
+    checkLoadFails(d, 'a CSV whose last row is short', 'channel names but the last data row has');
+    writeLines(fullfile(d, 'time.csv'), {header});
+    checkLoadFails(d, 'a CSV with a header and no data', 'channel names but data has shape');
+    rows = cellstr(num2str(s.data(1:64, :), '%.6g,'));
+    rows{10} = regexprep(rows{10}, '^[^,]*', 'NaN');
+    writeLines(fullfile(d, 'time.csv'), [header; rows]);
+    checkLoadFails(d, 'a NaN in the CSV', ['NaN or infinite samples in channel(s) ' s.channels{1}]);
+    delete(fullfile(d, 'time.csv'));
+    writeTestJson(d, '"fs": 1024, ');
+
+    % a second variable of the same name in a MAT file (DSR-SAFE-04): append one more element
+    data = zeros(1, 1); %#ok<NASGU>
+    extra = [tempname() '.mat'];
+    save(extra, '-v7', 'data');
+    bytes = readBytes(extra);
+    delete(extra);
+    out = fopen(fullfile(d, 'time.mat'), 'ab');
+    fwrite(out, bytes(129:end), 'uint8');   % without its 128-byte file header
+    fclose(out);
+    checkLoadFails(d, 'a second "data" variable', 'more than one variable with the same name');
+    copyOneFile(fullfile(src, 'time.mat'), fullfile(d, 'time.mat'));
+    if ~exist('OCTAVE_VERSION', 'builtin')   % Octave cannot write a string array to a MAT file
+        % A MATLAB object (here a string array) adds an unnamed element that whos does not list.
+        saveTime(d, s.data, string(s.channels), s.fs);
+        t = ods.loadTest(d);
+        check(isequal(t.channelNames, s.channels(:)'), 'channels saved as a string array load');
+        copyOneFile(fullfile(src, 'time.mat'), fullfile(d, 'time.mat'));
+    end
+
+    % a link leading outside the folder (DSR-SAFE-02, D-40): refused unless the user allows it
+    checkFails(@() ods.loadTest(d, struct('allowOutsideLinks', 'yes')), 'ods:loadTest');
+    checkFails(@() ods.loadTest(d, struct('allowOutsideLinks', NaN)), 'ods:loadTest');
+    if ~ispc   % creating a link on Windows needs developer mode
+        outside = tempname();
+        copyFolderFiles(src, outside);
+        cleanOutside = onCleanup(@() rmdir(outside, 's'));
+        delete(fullfile(d, 'time.mat'));
+        [status, msg] = system(sprintf('ln -s ''%s'' ''%s''', fullfile(outside, 'time.mat'), fullfile(d, 'time.mat')));
+        check(status == 0, 'cannot create a link: %s', msg);
+        checkLoadFails(d, 'a time file linked from outside', 'time.mat is a link to a file outside the test folder');
+        startFolder = pwd;
+        startPath = path();
+        addpath(here);   % a relative entry such as addpath('matlab/tests') stops resolving after cd
+        startWarnings = warning('off', 'all');   % GNU Octave warns about that entry at every cd
+        restoreFolder = onCleanup(@() restoreFolderAndPath(startFolder, startPath, startWarnings));
+        cd(d);   % a relative folder is relative to pwd (MATLAB's Java would use its start folder)
+        checkLoadFails('.', 'the same folder given as .', 'time.mat is a link to a file outside the test folder');
+        [parent, leaf] = fileparts(d);
+        cd(parent);
+        checkLoadFails(leaf, 'the same folder given by a relative name', 'time.mat is a link to a file outside the test folder');
+        t = ods.loadTest(leaf, struct('allowOutsideLinks', true));
+        check(isequal(t.data, double(s.data)), 'the linked time file loads from a relative folder when allowed');
+        clear restoreFolder   % back to the start folder, path and warnings
+        t = ods.loadTest(d, struct('allowOutsideLinks', true));
+        check(isequal(t.data, double(s.data)), 'the linked time file loads when allowed');
+        outDir = tempname();
+        cleanOut = onCleanup(@() rmdir(outDir, 's'));
+        evalc('ods.process(d, outDir, struct(''allowOutsideLinks'', true, ''df'', 4))');   % its summary is not needed
+        check(exist(fullfile(outDir, 'ods_results.mat'), 'file') == 2, 'ods.process passes allowOutsideLinks to loadTest');
+        mkdir(fullfile(d, 'raw'));
+        [status, msg] = system(sprintf('ln -s ''%s'' ''%s''', fullfile(outside, 'time.mat'), fullfile(d, 'raw', 'inside.mat')));
+        check(status == 0, 'cannot create a link: %s', msg);
+        delete(fullfile(d, 'time.mat'));
+        [status, msg] = system(sprintf('ln -s ''%s'' ''%s''', fullfile(d, 'raw', 'inside.mat'), fullfile(d, 'time.mat')));
+        check(status == 0, 'cannot create a link: %s', msg);
+        checkLoadFails(d, 'a chain of links that ends outside', 'outside the test folder');
+        delete(fullfile(d, 'time.mat'));
+        delete(fullfile(d, 'raw', 'inside.mat'));
+        copyOneFile(fullfile(src, 'time.mat'), fullfile(d, 'raw', 'inside.mat'));
+        [status, msg] = system(sprintf('ln -s ''%s'' ''%s''', fullfile(d, 'raw', 'inside.mat'), fullfile(d, 'time.mat')));
+        check(status == 0, 'cannot create a link: %s', msg);
+        t = ods.loadTest(d);
+        check(size(t.data, 2) == numel(s.channels), 'a link that stays inside the folder is accepted');
+    end
+
+    % frequency resolution (DSR-CHK-05) and a constant reference (DSR-CHK-04)
+    test = ods.loadTest(src);
+    for df = {0, -1, NaN, 'fine', [1 2]}
+        checkFails(@() ods.runPipeline(test, struct('df', df)), 'ods:runPipeline');
+    end
+    field = ods.loadTest(fullfile(src, '..', 'parity-field'));
+    field.data(:, field.reference) = 1;
+    checkFails(@() ods.runPipeline(field, struct('df', 4)), 'ods:runPipeline');
+    try
+        ods.runPipeline(field, struct('df', 4));
+    catch err
+        check(~isempty(strfind(err.message, sprintf('Reference channel ''%s'' is constant', field.channelNames{field.reference}))), ...
+            'the constant reference is named: %s', err.message); %#ok<STREMP>
+    end
+end
+
+function restoreFolderAndPath(folder, searchPath, warningState)
+    cd(folder);
+    path(searchPath);
+    warning(warningState);
+end
+
+function writeTestJson(d, fsPart, timeFile)
+    if nargin < 3, timeFile = 'time.mat'; end
+    fid = fopen(fullfile(d, 'test.json'), 'w');
+    fprintf(fid, '{%s"units": "g", "excitation_axis": "Z", "time_file": "%s"}', fsPart, timeFile);
+    fclose(fid);
+end
+
+function saveTime(d, data, channels, fs) %#ok<INUSD> saved by name
+    save(fullfile(d, 'time.mat'), '-v7', 'data', 'channels', 'fs');
+end
+
+function writeLines(filePath, textLines)
+    fid = fopen(filePath, 'w');
+    fprintf(fid, '%s\n', textLines{:});
+    fclose(fid);
+end
+
+function bytes = readBytes(filePath)
+    in = fopen(filePath, 'rb');
+    bytes = fread(in, Inf, '*uint8');
+    fclose(in);
 end
 
 function testSafeOutput()
