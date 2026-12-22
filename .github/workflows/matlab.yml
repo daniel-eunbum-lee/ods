@@ -63,9 +63,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: matlab-actions/setup-matlab@561cd5a9cb2e0fad85552fa38f63101ac36c8e17 # v3.2.0
+      - uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3.2.1
 
-      - uses: matlab-actions/run-command@3a38b0a384acc7d5809d8ba153596caa17e91ae8 # v3.4.0
+      - uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
         env:
           ODS_TEST_OUT: ${{ runner.temp }}/ods-matlab
         with:
